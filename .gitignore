@@ -40,3 +40,15 @@ storage/app.zip
 /resources.zip
 /routes.zip
 /tests.zip
+
+# SALUANG learning media
+!/storage/app/public/chapters/
+!/storage/app/public/chapters/**
+!/storage/app/public/formative-activities/
+!/storage/app/public/formative-activities/**
+!/storage/app/public/subchapter-media/
+!/storage/app/public/subchapter-media/**
+
+# Private user data and preview
+/storage/app/public/profile-photos/
+/storage/app/public/preview/
