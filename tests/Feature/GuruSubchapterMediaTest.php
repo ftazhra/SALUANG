@@ -23,10 +23,11 @@ class GuruSubchapterMediaTest extends TestCase
         $indexes = collect(Schema::getIndexes('subchapters'));
         $foreignKeys = collect(Schema::getForeignKeys('subchapters'));
 
-        $this->assertSame(
+        $this->assertEqualsCanonicalizing(
             [
                 'id',
                 'chapter_id',
+                'created_by',
                 'nomor_subbab',
                 'judul',
                 'konten',
@@ -61,12 +62,20 @@ class GuruSubchapterMediaTest extends TestCase
                 && $foreignKey['foreign_columns'] === ['id']
                 && $foreignKey['on_delete'] === 'cascade'
         ));
+        $this->assertTrue($foreignKeys->contains(
+            fn (array $foreignKey) =>
+                $foreignKey['columns'] === ['created_by']
+                && $foreignKey['foreign_table'] === 'users'
+                && $foreignKey['foreign_columns'] === ['id']
+                && $foreignKey['on_delete'] === 'restrict'
+        ));
 
         $guru = $this->createUser('guru');
         $chapter = $this->createChapter($guru);
         $subchapter = $chapter->subchapters()->create(
             $this->subchapterPayload()
         );
+        $this->assertSame($guru->id, $subchapter->created_by);
 
         $chapter->delete();
 
@@ -444,25 +453,38 @@ class GuruSubchapterMediaTest extends TestCase
             );
     }
 
-    public function test_guru_cannot_edit_another_gurus_subchapter_media(): void
+    public function test_same_school_guru_can_edit_shared_subchapter_media(): void
     {
         $owner = $this->createUser('guru', 'guru-pemilik');
         $otherGuru = $this->createUser('guru', 'guru-lain');
         $chapter = $this->createChapter($owner);
         $subchapter = $chapter->subchapters()->create(
-            $this->subchapterPayload()
-        );
-
-        $response = $this->actingAs($otherGuru)->post(
-            "/guru/chapters/{$chapter->id}/subchapters/{$subchapter->id}",
             array_merge($this->subchapterPayload(), [
-                '_method' => 'PUT',
-                'image_action' => 'none',
-                'video_action' => 'none',
+                'created_by' => $owner->id,
             ])
         );
 
-        $response->assertNotFound();
+        $payload = $this->subchapterPayload();
+        $payload['judul'] = 'Materi diperbarui oleh kolaborator';
+        $response = $this->actingAs($otherGuru)
+            ->withHeader('Accept', 'application/json')
+            ->post(
+                "/guru/chapters/{$chapter->id}/subchapters/{$subchapter->id}",
+                array_merge($payload, [
+                '_method' => 'PUT',
+                'image_action' => 'none',
+                'video_action' => 'none',
+                ])
+            );
+
+        $response->assertOk()
+            ->assertJsonPath('subchapter.created_by', $owner->id)
+            ->assertJsonPath('subchapter.judul', 'Materi diperbarui oleh kolaborator');
+        $this->assertDatabaseHas('subchapters', [
+            'id' => $subchapter->id,
+            'created_by' => $owner->id,
+            'judul' => 'Materi diperbarui oleh kolaborator',
+        ]);
         $this->assertDatabaseCount('subchapter_media', 0);
     }
 
@@ -484,6 +506,8 @@ class GuruSubchapterMediaTest extends TestCase
             'password' => 'secret123',
             'role' => $role,
             'email' => null,
+            'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
             'sekolah' => in_array($role, ['guru', 'siswa'], true)
                 ? 'Sekolah Uji'
                 : null,

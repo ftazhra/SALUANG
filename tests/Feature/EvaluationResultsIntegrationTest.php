@@ -153,6 +153,23 @@ class EvaluationResultsIntegrationTest extends TestCase
         $this->assertSame('belum_dinilai', $incomplete['completion_status']);
         $this->assertTrue($incomplete['evaluation_completed']);
         $this->assertSame('Kuis wajib belum lengkap', $incomplete['pending_reason']);
+
+        // A second authorized IPA teacher must see the identical school grade.
+        $teacher->update(['mata_pelajaran' => 'IPA', 'is_approved' => true]);
+        $colleague = $this->createUser('guru', 'guru-shared-grade-colleague');
+        $colleague->update(['mata_pelajaran' => 'Ilmu Pengetahuan Alam', 'is_approved' => true]);
+        $this->actingAs($colleague)
+            ->getJson("/guru/student-grades/{$completeStudent->id}")
+            ->assertOk()
+            ->assertJsonPath('student.grading.final_score', 90)
+            ->assertJsonPath('student.grading.quiz_required_count', 2)
+            ->assertJsonCount(3, 'results');
+        $sharedRows = collect($this->getJson('/guru/student-grades')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame($complete['final_score'], $sharedRows[$completeStudent->id]['final_score']);
+        $outsider = $this->createUser('guru', 'guru-shared-grade-outsider');
+        $outsider->update(['mata_pelajaran' => 'IPA', 'is_approved' => true, 'sekolah' => 'Sekolah Lain']);
+        $this->actingAs($outsider)->getJson("/guru/student-grades/{$completeStudent->id}")->assertNotFound();
+        $this->assertSame(3, DB::table('student_assessment_results')->where('user_id', $completeStudent->id)->count());
     }
 
     public function test_legacy_repeated_evaluations_80_7_0_0_return_one_best_row_and_keep_attempts(): void

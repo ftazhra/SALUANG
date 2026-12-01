@@ -32,7 +32,7 @@ return [
 
         'local' => [
             'driver' => 'local',
-            'root' => storage_path('app/private'),
+            'root' => env('LOCAL_STORAGE_PATH', storage_path('app/private')),
             'serve' => true,
             'throw' => false,
             'report' => false,
@@ -40,8 +40,11 @@ return [
 
         'public' => [
             'driver' => 'local',
-            'root' => storage_path('app/public'),
-            'url' => rtrim(env('APP_URL', 'http://localhost'), '/') . '/storage',
+            'root' => env('PUBLIC_STORAGE_PATH', storage_path('app/public')),
+            'url' => env(
+                'PUBLIC_STORAGE_URL',
+                rtrim(env('APP_URL', 'http://localhost'), '/') . '/storage'
+            ),
             'visibility' => 'public',
             'throw' => false,
             'report' => false,
@@ -50,7 +53,10 @@ return [
         'material_public' => [
             'driver' => 'local',
             'root' => env('MATERIAL_STORAGE_PATH', storage_path('app/public')),
-            'url' => rtrim(env('APP_URL', 'http://localhost'), '/') . '/storage',
+            'url' => env(
+                'MATERIAL_STORAGE_URL',
+                rtrim(env('APP_URL', 'http://localhost'), '/') . '/storage'
+            ),
             'visibility' => 'public',
             'throw' => true,
         ],

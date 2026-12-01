@@ -2,11 +2,28 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class EvaluationResultService
 {
+    private function gradeScope(int $teacherId, ?array $studentIds): array
+    {
+        $teacher = User::query()->where('role', 'guru')->find($teacherId);
+        if (!$teacher) {
+            return [[], []];
+        }
+
+        $access = app(SchoolAccessService::class);
+        $students = app(TeacherStudentAccessService::class)->studentsForTeacher($teacher);
+        if ($studentIds !== null) {
+            $students->whereIn('id', $studentIds);
+        }
+
+        return [$access->gradeTeacherIds($teacher), $students->pluck('id')->all()];
+    }
+
     public function quizResultsForTeacher(int $teacherId, ?array $studentIds = null): array
     {
         return $this->quizResults($teacherId, $studentIds);
@@ -31,6 +48,14 @@ class EvaluationResultService
             return [];
         }
 
+        $teacherIds = [];
+        if ($teacherId !== null) {
+            [$teacherIds, $studentIds] = $this->gradeScope($teacherId, $studentIds);
+            if ($teacherIds === [] || $studentIds === []) {
+                return [];
+            }
+        }
+
         $query = DB::table('student_assessment_results as result')
             ->leftJoin('chapters as direct_chapter', 'direct_chapter.id', '=', 'result.chapter_id')
             ->leftJoin('subchapters as subchapter', 'subchapter.id', '=', 'result.subchapter_id')
@@ -50,13 +75,13 @@ class EvaluationResultService
             ->orderByDesc('result.id');
 
         if ($teacherId !== null) {
-            $query->where(function ($chapters) use ($teacherId) {
-                $chapters->where(function ($subchapter) use ($teacherId) {
+            $query->where(function ($chapters) use ($teacherIds) {
+                $chapters->where(function ($subchapter) use ($teacherIds) {
                     $subchapter->whereNotNull('result.subchapter_id')
-                        ->where('subchapter_chapter.user_id', $teacherId);
-                })->orWhere(function ($directChapter) use ($teacherId) {
+                        ->whereIn('subchapter_chapter.user_id', $teacherIds);
+                })->orWhere(function ($directChapter) use ($teacherIds) {
                     $directChapter->whereNull('result.subchapter_id')
-                        ->where('direct_chapter.user_id', $teacherId);
+                        ->whereIn('direct_chapter.user_id', $teacherIds);
                 });
             });
         }
@@ -177,9 +202,14 @@ class EvaluationResultService
             return [];
         }
 
+        [$teacherIds, $studentIds] = $this->gradeScope($teacherId, $studentIds);
+        if ($teacherIds === [] || $studentIds === []) {
+            return [];
+        }
+
         $query = $this->attemptsWithEvaluationMetadata()
-            ->where(function ($attempts) use ($teacherId) {
-                $attempts->where('attempt.teacher_id', $teacherId)
+            ->where(function ($attempts) use ($teacherIds) {
+                $attempts->whereIn('attempt.teacher_id', $teacherIds)
                     ->orWhereNull('attempt.teacher_id');
             })
             ->whereNotNull('attempt.submitted_at')
@@ -193,7 +223,7 @@ class EvaluationResultService
         }
 
         return collect($this->projectAttempts($query->get()))
-            ->filter(fn(array $result) => $result['teacher_id'] === $teacherId)
+            ->filter(fn(array $result) => in_array($result['teacher_id'], $teacherIds, true))
             ->values()
             ->all();
     }

@@ -183,13 +183,13 @@
                     <label for="gpProfileEditSubject">
                         Mata Pelajaran
                         <input type="text" id="gpProfileEditSubject" value="{{ $guru?->mata_pelajaran ?? '' }}"
-                            maxlength="255">
+                            maxlength="255" readonly>
                     </label>
 
                     <label for="gpProfileEditSchool">
                         Sekolah
                         <input type="text" id="gpProfileEditSchool" value="{{ $guru?->sekolah ?? '' }}"
-                            maxlength="255">
+                            maxlength="255" readonly>
                     </label>
 
                     <label for="gpProfileEditPhone">

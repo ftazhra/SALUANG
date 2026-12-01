@@ -46,7 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function showError(element, message) {
         if (!element) return;
 
-        element.textContent = message;
+        element.textContent = window.SaluangMessages?.clean(message) || message;
         element.hidden = false;
     }
 
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function notify(message) {
         if (!toast) return;
 
-        toast.textContent = message;
+        toast.textContent = window.SaluangMessages?.clean(message) || message;
         toast.hidden = false;
 
         clearTimeout(toastTimer);

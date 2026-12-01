@@ -1,5 +1,7 @@
 <?php
+
 namespace App\Http\Controllers\Guru;
+
 use App\Http\Controllers\Controller;
 use App\Models\Chapter;
 use App\Models\QuizQuestion;
@@ -8,11 +10,14 @@ use App\Models\StudentQuizAttempt;
 use App\Models\StudentQuizAnswer;
 use App\Models\StudentQuizActivityAnswer;
 use App\Models\Subchapter;
+use App\Services\SchoolAccessService;
 use App\Services\WebsiteNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+
 class QuizQuestionController extends Controller
 {
     private const ATTEMPT_QUESTION_SNAPSHOTS = '_question_snapshots';
@@ -25,29 +30,40 @@ class QuizQuestionController extends Controller
     private function ensureGuru(Request $request): void
     {
         abort_unless(
-            $request->user()?->role === 'guru',
+            $request->user() && app(SchoolAccessService::class)->isAuthorizedIpaTeacher($request->user()),
             403,
             'Fitur ini hanya dapat digunakan oleh Guru.'
         );
     }
     /*
     |--------------------------------------------------------------------------
-    | 02. AMBIL SUBBAB MILIK GURU
+    | 02. AMBIL SUBBAB YANG DAPAT DIKELOLA
     |--------------------------------------------------------------------------
     */
-    private function getOwnedSubchapter(
+    private function getManageableSubchapter(
         Request $request,
-        int $subchapterId
+        int $subchapterId,
+        SchoolAccessService $schoolAccess
     ): Subchapter {
-        return Subchapter::query()
+        $subchapter = Subchapter::query()
             ->whereKey($subchapterId)
-            ->whereHas('chapter', function ($query) use ($request) {
-                $query->where(
-                    'user_id',
-                    $request->user()->id
-                );
-            })
+            ->with('chapter.guru')
             ->firstOrFail();
+        $chapter = $subchapter->chapter;
+        abort_unless($chapter, 404);
+
+        $teacherIds = $schoolAccess->ipaTeacherIdsInSameSchool($request->user());
+        abort_unless(in_array((int) $chapter->user_id, $teacherIds, true), 404);
+
+        return $subchapter;
+    }
+
+    private function getReadableSubchapter(
+        Request $request,
+        int $subchapterId,
+        SchoolAccessService $schoolAccess
+    ): Subchapter {
+        return $this->getManageableSubchapter($request, $subchapterId, $schoolAccess);
     }
     /*
     |--------------------------------------------------------------------------
@@ -67,20 +83,26 @@ class QuizQuestionController extends Controller
     | 04. DAFTAR BAB UNTUK DROPDOWN
     |--------------------------------------------------------------------------
     */
-    public function chapters(Request $request): JsonResponse
-    {
+    public function chapters(
+        Request $request,
+        SchoolAccessService $schoolAccess
+    ): JsonResponse {
         $this->ensureGuru($request);
+        $teacher = $request->user();
+        $teacherIds = $schoolAccess->ipaTeacherIdsInSameSchool($teacher);
         $chapters = Chapter::query()
-            ->where('user_id', $request->user()->id)
-            ->with([
-                'subchapters' => function ($query) {
-                    $query->orderBy('nomor_subbab');
-                }
-            ])
-            ->orderBy('nomor_bab')
-            ->get();
+            ->whereIn('user_id', $teacherIds)
+            ->with(['subchapters' => fn($query) => $query->orderBy('nomor_subbab')])
+            ->get()
+            ->sortBy(fn(Chapter $chapter) => [
+                (int) $chapter->nomor_bab,
+                mb_strtolower($chapter->judul),
+                (int) $chapter->id,
+            ])->values();
+        $subchapterIds = $chapters->flatMap(fn($chapter) => $chapter->subchapters->pluck('id'))->unique();
         return response()->json([
             'chapters' => $chapters,
+            'total_questions' => QuizQuestion::query()->whereIn('subchapter_id', $subchapterIds)->count(),
         ]);
     }
     /*
@@ -90,29 +112,34 @@ class QuizQuestionController extends Controller
     */
     public function index(
         Request $request,
-        int $subchapter
+        int $subchapter,
+        SchoolAccessService $schoolAccess
     ): JsonResponse {
         $this->ensureGuru($request);
-        $ownedSubchapter = $this->getOwnedSubchapter(
+        $readableSubchapter = $this->getReadableSubchapter(
             $request,
-            $subchapter
+            $subchapter,
+            $schoolAccess
         );
-        $questions = QuizQuestion::query()
-            ->where('subchapter_id', $ownedSubchapter->id)
-            ->orderBy('nomor_soal')
-            ->get();
+        $questionQuery = QuizQuestion::query()
+            ->where('subchapter_id', $readableSubchapter->id)
+            ->orderBy('nomor_soal');
+        $canManage = true;
+        $questions = $questionQuery->get();
         return response()->json([
-            'subchapter' => $ownedSubchapter,
+            'subchapter' => $readableSubchapter,
             'questions' => $questions,
+            'can_manage' => $canManage,
         ]);
     }
 
     public function uploadActivityImage(
         Request $request,
-        int $subchapter
+        int $subchapter,
+        SchoolAccessService $schoolAccess
     ): JsonResponse {
         $this->ensureGuru($request);
-        $this->getOwnedSubchapter($request, $subchapter);
+        $this->getManageableSubchapter($request, $subchapter, $schoolAccess);
         $data = $request->validate([
             'image' => [
                 'required',
@@ -123,12 +150,12 @@ class QuizQuestionController extends Controller
                 'max:4096',
             ],
         ]);
-        $path = $data['image']->store('formative-activities', 'public');
+        $path = $data['image']->store('formative-activities', 'material_public');
 
         return response()->json([
             'message' => 'Gambar aktivitas berhasil diunggah.',
             'path' => $path,
-            'url' => '/storage/' . $path,
+            'url' => Storage::disk('material_public')->url($path),
         ], 201);
     }
     /*
@@ -139,12 +166,14 @@ class QuizQuestionController extends Controller
     public function store(
         Request $request,
         int $subchapter,
-        WebsiteNotificationService $notifications
+        WebsiteNotificationService $notifications,
+        SchoolAccessService $schoolAccess
     ): JsonResponse {
         $this->ensureGuru($request);
-        $ownedSubchapter = $this->getOwnedSubchapter(
+        $ownedSubchapter = $this->getManageableSubchapter(
             $request,
-            $subchapter
+            $subchapter,
+            $schoolAccess
         );
         $type = $request->input('activity_type', 'multiple_choice');
         $type = is_string($type) ? $type : '';
@@ -156,6 +185,7 @@ class QuizQuestionController extends Controller
         ));
         $data['subchapter_id'] = $ownedSubchapter->id;
         $data = $this->prepareQuestionData($data, $type);
+        $data['created_by'] = (int) $request->user()->id;
         $question = QuizQuestion::create($data);
         if ($ownedSubchapter->is_published && $ownedSubchapter->chapter?->is_published && $question->is_published) {
             $notifications->publishedContent(
@@ -177,15 +207,17 @@ class QuizQuestionController extends Controller
     public function show(
         Request $request,
         int $subchapter,
-        int $question
+        int $question,
+        SchoolAccessService $schoolAccess
     ): JsonResponse {
         $this->ensureGuru($request);
-        $ownedSubchapter = $this->getOwnedSubchapter(
+        $readableSubchapter = $this->getReadableSubchapter(
             $request,
-            $subchapter
+            $subchapter,
+            $schoolAccess
         );
         $ownedQuestion = $this->getOwnedQuestion(
-            $ownedSubchapter,
+            $readableSubchapter,
             $question
         );
         return response()->json([
@@ -201,12 +233,14 @@ class QuizQuestionController extends Controller
         Request $request,
         int $subchapter,
         int $question,
-        WebsiteNotificationService $notifications
+        WebsiteNotificationService $notifications,
+        SchoolAccessService $schoolAccess
     ): JsonResponse {
         $this->ensureGuru($request);
-        $ownedSubchapter = $this->getOwnedSubchapter(
+        $ownedSubchapter = $this->getManageableSubchapter(
             $request,
-            $subchapter
+            $subchapter,
+            $schoolAccess
         );
         $ownedQuestion = $this->getOwnedQuestion(
             $ownedSubchapter,
@@ -257,12 +291,14 @@ class QuizQuestionController extends Controller
     public function destroy(
         Request $request,
         int $subchapter,
-        int $question
+        int $question,
+        SchoolAccessService $schoolAccess
     ): JsonResponse {
         $this->ensureGuru($request);
-        $ownedSubchapter = $this->getOwnedSubchapter(
+        $ownedSubchapter = $this->getManageableSubchapter(
             $request,
-            $subchapter
+            $subchapter,
+            $schoolAccess
         );
         $action = DB::transaction(function () use ($ownedSubchapter, $question): string {
             Subchapter::query()
@@ -291,7 +327,7 @@ class QuizQuestionController extends Controller
                         ->where('is_published', true)
                         ->orderBy('nomor_soal')
                         ->get()
-                        ->map(static fn (QuizQuestion $item) => $item->getAttributes())
+                        ->map(static fn(QuizQuestion $item) => $item->getAttributes())
                         ->all();
                     $review[self::ATTEMPT_QUESTION_SNAPSHOTS] = $snapshots;
                     $attempt->review = $review;
@@ -304,7 +340,7 @@ class QuizQuestionController extends Controller
 
                 $activeAttemptReferencesQuestion = $activeAttemptReferencesQuestion
                     || collect($snapshots)->contains(
-                        fn ($snapshot) => is_array($snapshot)
+                        fn($snapshot) => is_array($snapshot)
                             && (int) ($snapshot['id'] ?? 0) === (int) $ownedQuestion->id
                     );
             }
@@ -313,8 +349,8 @@ class QuizQuestionController extends Controller
                 ->where('quiz_question_id', $ownedQuestion->id)
                 ->exists()
                 || StudentQuizActivityAnswer::query()
-                    ->where('quiz_question_id', $ownedQuestion->id)
-                    ->exists();
+                ->where('quiz_question_id', $ownedQuestion->id)
+                ->exists();
             $hasAttemptAnswer = StudentQuizAttempt::query()
                 ->where('subchapter_id', $ownedQuestion->subchapter_id)
                 ->where(function ($query) use ($ownedQuestion) {
@@ -414,6 +450,7 @@ class QuizQuestionController extends Controller
                 'pembahasan' => ['nullable', 'string'],
             ];
         }
+        $rules['pembahasan'] = ['nullable', 'string'];
         $rules['activity_instruction'] = ['nullable', 'string', 'max:500'];
         if ($type === 'drag_drop') {
             return $rules + [
@@ -524,7 +561,7 @@ class QuizQuestionController extends Controller
         $data['pilihan_c'] = '';
         $data['pilihan_d'] = '';
         $data['kunci_jawaban'] = 'A';
-        $data['pembahasan'] = null;
+        $data['pembahasan'] = $data['pembahasan'] ?? null;
         unset(
             $data['activity_instruction'],
             $data['items'],
@@ -552,7 +589,8 @@ class QuizQuestionController extends Controller
         if ($type === 'drag_drop') {
             $categoryCount = count($data['categories']);
             $categoryIds = collect($data['categories'])
-                ->map(fn (array $category, int $index) =>
+                ->map(
+                    fn(array $category, int $index) =>
                     trim((string) ($category['id'] ?? '')) ?: 'category_' . ($index + 1)
                 )
                 ->all();

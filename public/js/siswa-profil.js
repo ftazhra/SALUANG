@@ -124,7 +124,7 @@ document.addEventListener('DOMContentLoaded', function () {
             $('profileEditMessage').textContent = result.message;
         } catch (error) {
             message.classList.add('is-error');
-            message.textContent = error.message;
+            message.textContent = window.SaluangMessages?.clean(error.message) || error.message;
         } finally {
             submit.disabled = false;
         }
@@ -313,7 +313,7 @@ document.addEventListener('DOMContentLoaded', function () {
             deletePhotoButton.disabled = false;
             filename.classList.remove('is-error');
         } catch (error) {
-            filename.textContent = error.message;
+            filename.textContent = window.SaluangMessages?.clean(error.message) || error.message;
             filename.classList.add('is-error');
         } finally {
             savingPhoto = false;
@@ -400,7 +400,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 'Foto profil berhasil dihapus.';
             deletePhotoModal.hidden = true;
         } catch (error) {
-            deletePhotoError.textContent = error.message;
+            deletePhotoError.textContent = window.SaluangMessages?.clean(error.message) || error.message;
             deletePhotoError.hidden = false;
         } finally {
             deletePhotoConfirm.disabled = false;

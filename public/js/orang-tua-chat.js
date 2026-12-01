@@ -28,7 +28,7 @@ function initParentChat() {
   let lastActivitySentAt = 0;
   let requestedThreadOpened = false;
   function notify(text, retry = false) {
-    errorBox.textContent = text;
+    errorBox.textContent = window.SaluangMessages?.clean(text) || text;
     errorBox.hidden = !text;
     retryButton.hidden = !retry;
   }

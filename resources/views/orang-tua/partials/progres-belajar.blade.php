@@ -12,7 +12,7 @@
             <select id="opProgressChapter" aria-label="Filter Bab">
                 <option value="">Semua Bab</option>
                 @foreach ($chapters ?? [] as $chapter)
-                    <option value="{{ $chapter['id'] }}">{{ $chapter['title'] }}</option>
+                    <option value="{{ $chapter['id'] }}">{{ $chapter['display_title'] ?? $chapter['title'] }}</option>
                 @endforeach
             </select>
         </label>
@@ -32,14 +32,14 @@
             @forelse (($chapters ?? []) as $chapter)
                 <div class="op-progress-card"
                      data-op-chapter="{{ $chapter['id'] }}"
-                     data-op-chapter-title="{{ $chapter['title'] }}"
+                     data-op-chapter-title="{{ $chapter['display_title'] ?? $chapter['title'] }}"
                      data-op-material-finished="{{ $chapter['material_finished'] }}"
                      data-op-quiz-finished="{{ $chapter['quiz_finished'] }}">
                     <div class="op-progress-card-title">
-                        <strong data-op-progress-title>{{ $chapter['title'] }}</strong>
+                        <strong data-op-progress-title>{{ $chapter['display_title'] ?? $chapter['title'] }}</strong>
                         <span data-op-progress-percentage>{{ (int) $chapter['percentage'] }}%</span>
                     </div>
-                    <div class="op-progress-bar" role="progressbar" aria-label="Progres {{ $chapter['title'] }}"
+                    <div class="op-progress-bar" role="progressbar" aria-label="Progres {{ $chapter['display_title'] ?? $chapter['title'] }}"
                         aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ (int) $chapter['percentage'] }}"
                         data-op-progressbar>
                         <div style="width: {{ max(0, min(100, (int) $chapter['percentage'])) }}%"></div>
@@ -55,7 +55,7 @@
                                  data-op-material-done="{{ $subchapter['done'] ? 'true' : 'false' }}"
                                  data-op-quiz-done="{{ $subchapter['quiz_done'] ? 'true' : 'false' }}">
                                 <div class="op-progress-subchapter-info">
-                                    <strong class="op-progress-subchapter-title">{{ $subchapter['title'] }}</strong>
+                                    <strong class="op-progress-subchapter-title">{{ $subchapter['display_title'] ?? $subchapter['title'] }}</strong>
                                     <small>
                                        Materi {{ $subchapter['material_recorded_done'] ? 'selesai' : ($subchapter['quiz_done'] ? 'dianggap selesai' : 'belum selesai') }}
                                         <span aria-hidden="true">·</span>

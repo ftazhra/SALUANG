@@ -2,11 +2,14 @@
 namespace App\Http\Controllers\Guru;
 use App\Http\Controllers\Controller;
 use App\Models\EvaluationQuestion;
+use App\Models\User;
+use App\Services\EvaluationBankSelectionService;
 use App\Services\WebsiteNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 class EvaluationController extends Controller
@@ -26,17 +29,42 @@ class EvaluationController extends Controller
     }
     /*
     |--------------------------------------------------------------------------
-    | MEMASTIKAN SOAL MILIK GURU YANG LOGIN
+    | MENENTUKAN BANK SOAL YANG DAPAT DIKELOLA
     |--------------------------------------------------------------------------
     */
-    private function ownedQuestion(
+    private function manageableBankTeacherId(
         Request $request,
-        int $question
-    ): EvaluationQuestion {
+        EvaluationBankSelectionService $evaluationBanks
+    ): ?int {
+        return $evaluationBanks->resolveManagementTeacherId(
+            $request->user()
+        );
+    }
+
+    private function requireManageableBankTeacherId(
+        Request $request,
+        EvaluationBankSelectionService $evaluationBanks
+    ): int {
+        $bankTeacherId = $this->manageableBankTeacherId(
+            $request,
+            $evaluationBanks
+        );
+        abort_unless(
+            $bankTeacherId !== null,
+            409,
+            'Bank Evaluasi Akhir sekolah belum ditetapkan untuk dikelola.'
+        );
+
+        return $bankTeacherId;
+    }
+
+    private function questionInBank(int $bankTeacherId, int $question): EvaluationQuestion
+    {
         return EvaluationQuestion::query()
-            ->where('user_id', $request->user()->id)
+            ->where('user_id', $bankTeacherId)
             ->findOrFail($question);
     }
+
     /*
     |--------------------------------------------------------------------------
     | JENIS SOAL BERDASARKAN NOMOR
@@ -59,16 +87,16 @@ class EvaluationController extends Controller
     */
     private function validateQuestion(
         Request $request,
+        int $bankTeacherId,
         ?EvaluationQuestion $existing = null
     ): array {
-        $userId = $request->user()->id;
         $data = $request->validate([
             'nomor_soal' => [
                 'required',
                 'integer',
                 'between:1,15',
                 Rule::unique('evaluation_questions', 'nomor_soal')
-                    ->where('user_id', $userId)
+                    ->where('user_id', $bankTeacherId)
                     ->ignore($existing?->id),
             ],
             'tipe_soal' => [
@@ -118,6 +146,7 @@ class EvaluationController extends Controller
         $snapshot = [
             'id' => $question->id,
             'user_id' => $question->user_id,
+            'created_by' => $question->created_by,
             'nomor_soal' => $question->nomor_soal,
             'tipe_soal' => $question->tipe_soal,
             'pertanyaan' => $question->getRawOriginal('pertanyaan'),
@@ -144,21 +173,87 @@ class EvaluationController extends Controller
     | 01. DAFTAR SOAL EVALUASI
     |--------------------------------------------------------------------------
     */
-    public function index(Request $request): JsonResponse
+    public function index(
+        Request $request,
+        EvaluationBankSelectionService $evaluationBanks
+    ): JsonResponse
     {
         $this->ensureGuru($request);
-        $questions = EvaluationQuestion::query()
-            ->where('user_id', $request->user()->id)
-            ->orderBy('nomor_soal')
-            ->get();
+        $teacher = $request->user();
+        $selection = $evaluationBanks->resolveActiveTeacher($teacher);
+        $bankTeacherId = $this->manageableBankTeacherId(
+            $request,
+            $evaluationBanks
+        );
+        $canManage = $bankTeacherId !== null;
+        $questions = collect();
+        if ($bankTeacherId) {
+            $questionQuery = EvaluationQuestion::query()
+                ->where('user_id', (int) $bankTeacherId)
+                ->orderBy('nomor_soal');
+            if (!$canManage) {
+                $questionQuery->where('is_published', true);
+            }
+            $questions = $questionQuery->get();
+        }
         return response()->json([
             'questions' => $questions,
             'total' => $questions->count(),
             'published' => $questions
                 ->where('is_published', true)
                 ->count(),
+            'bank_teacher_id' => $bankTeacherId,
+            'can_manage' => (bool) $canManage,
+            'selection_source' => $selection['source'],
+            'message' => $selection['message'],
         ]);
     }
+
+    public function banks(
+        Request $request,
+        EvaluationBankSelectionService $evaluationBanks
+    ): JsonResponse {
+        $this->ensureGuru($request);
+        $teacher = $request->user();
+        $activeTeacherId = $evaluationBanks->resolveManagementTeacherId($teacher);
+        $banks = $evaluationBanks->candidatesFor($teacher);
+        $activeBank = $banks->firstWhere(
+            'teacher_id',
+            $activeTeacherId
+        );
+
+        return response()->json([
+            'banks' => $banks,
+            'active_teacher_id' => $activeTeacherId,
+            'active_teacher_name' => $activeBank['teacher_name']
+                ?? User::query()->whereKey($activeTeacherId)->value('name'),
+            'selection_source' => $activeTeacherId === null
+                ? 'selection_required'
+                : 'management_selection',
+            'can_manage' => $evaluationBanks->isDesignatedTeacher($teacher)
+                && $evaluationBanks->settingsAvailable(),
+        ]);
+    }
+
+    public function setActiveBank(
+        Request $request,
+        EvaluationBankSelectionService $evaluationBanks
+    ): JsonResponse {
+        $this->ensureGuru($request);
+        $data = $request->validate([
+            'teacher_id' => ['required', 'integer', 'min:1'],
+        ]);
+        $evaluationBanks->activateForSchool(
+            $request->user(),
+            (int) $data['teacher_id']
+        );
+
+        return response()->json([
+            'message' => 'Bank Evaluasi Akhir aktif berhasil ditetapkan untuk sekolah ini.',
+            'active_teacher_id' => (int) $data['teacher_id'],
+        ]);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | 02. TAMBAH SOAL
@@ -166,12 +261,18 @@ class EvaluationController extends Controller
     */
     public function store(
         Request $request,
-        WebsiteNotificationService $notifications
+        WebsiteNotificationService $notifications,
+        EvaluationBankSelectionService $evaluationBanks
     ): JsonResponse
     {
         $this->ensureGuru($request);
-        $data = $this->validateQuestion($request);
-        $data['user_id'] = $request->user()->id;
+        $bankTeacherId = $this->requireManageableBankTeacherId(
+            $request,
+            $evaluationBanks
+        );
+        $data = $this->validateQuestion($request, $bankTeacherId);
+        $data['user_id'] = $bankTeacherId;
+        $data['created_by'] = (int) $request->user()->id;
         $question = EvaluationQuestion::create($data);
         if ($question->is_published) {
             $notifications->publishedContent(
@@ -192,11 +293,17 @@ class EvaluationController extends Controller
     */
     public function show(
         Request $request,
-        int $question
+        int $question,
+        EvaluationBankSelectionService $evaluationBanks
     ): JsonResponse {
         $this->ensureGuru($request);
+        $bankTeacherId = $this->requireManageableBankTeacherId(
+            $request,
+            $evaluationBanks
+        );
+        $questionModel = $this->questionInBank($bankTeacherId, $question);
         return response()->json([
-            'question' => $this->ownedQuestion($request, $question),
+            'question' => $questionModel,
         ]);
     }
     /*
@@ -207,11 +314,16 @@ class EvaluationController extends Controller
     public function update(
         Request $request,
         int $question,
-        WebsiteNotificationService $notifications
+        WebsiteNotificationService $notifications,
+        EvaluationBankSelectionService $evaluationBanks
     ): JsonResponse {
         $this->ensureGuru($request);
-        $existing = $this->ownedQuestion($request, $question);
-        $data = $this->validateQuestion($request, $existing);
+        $bankTeacherId = $this->requireManageableBankTeacherId(
+            $request,
+            $evaluationBanks
+        );
+        $existing = $this->questionInBank($bankTeacherId, $question);
+        $data = $this->validateQuestion($request, $bankTeacherId, $existing);
         $wasPublished = (bool) $existing->is_published;
         if ($existing->tipe_soal !== 'pilihan_ganda') {
             if (!Schema::hasTable('evaluation_question_archives')) {
@@ -247,10 +359,15 @@ class EvaluationController extends Controller
     */
     public function destroy(
         Request $request,
-        int $question
+        int $question,
+        EvaluationBankSelectionService $evaluationBanks
     ): JsonResponse {
         $this->ensureGuru($request);
-        $existing = $this->ownedQuestion($request, $question);
+        $bankTeacherId = $this->requireManageableBankTeacherId(
+            $request,
+            $evaluationBanks
+        );
+        $existing = $this->questionInBank($bankTeacherId, $question);
         if (!Schema::hasTable('evaluation_question_archives')) {
             return response()->json([
                 'message' => 'Soal belum dapat dihapus. Arsip soal evaluasi belum tersedia.',
@@ -270,7 +387,9 @@ class EvaluationController extends Controller
     | 06. UPLOAD GAMBAR SOAL EVALUASI
     |--------------------------------------------------------------------------
     */
-    public function uploadImage(Request $request): JsonResponse
+    public function uploadImage(
+        Request $request
+    ): JsonResponse
     {
         $this->ensureGuru($request);
         $request->validate([
@@ -289,7 +408,7 @@ class EvaluationController extends Controller
         return response()->json([
             'message' => 'Gambar berhasil diunggah.',
             'path' => $path,
-            'url' => asset('storage/' . $path),
+            'url' => Storage::disk('public')->url($path),
         ], 201);
     }
 }

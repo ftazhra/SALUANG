@@ -75,7 +75,7 @@ document.addEventListener('click', async (event) => {
     } catch (requestError) {
         if (error) {
             error.textContent = requestError instanceof Error
-                ? requestError.message
+                ? (window.SaluangMessages?.clean(requestError) || requestError.message)
                 : 'Penghapusan notifikasi gagal. Silakan coba lagi.';
             error.hidden = false;
         }

@@ -7,6 +7,7 @@ class Subchapter extends Model
 {
     protected $fillable = [
         'chapter_id',
+        'created_by',
         'nomor_subbab',
         'judul',
         'konten',
@@ -17,9 +18,25 @@ class Subchapter extends Model
         'content_blocks_enabled' => 'boolean',
         'is_published' => 'boolean',
     ];
+    protected static function booted(): void
+    {
+        static::creating(function (Subchapter $subchapter) {
+            if ($subchapter->created_by !== null || $subchapter->chapter_id === null) {
+                return;
+            }
+
+            $subchapter->created_by = Chapter::query()
+                ->whereKey($subchapter->chapter_id)
+                ->value('user_id');
+        });
+    }
     public function chapter(): BelongsTo
     {
         return $this->belongsTo(Chapter::class);
+    }
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by')->withTrashed();
     }
     public function media(): HasMany
     {

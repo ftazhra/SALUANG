@@ -927,7 +927,10 @@ class QuizController extends Controller
                 ];
             })->all();
 
-            return ['items' => $items];
+            return [
+                'items' => $items,
+                'explanation' => $question->pembahasan ?? '',
+            ];
         }
 
         $left = collect($payload['left_items'] ?? [])->keyBy('id');
@@ -966,6 +969,7 @@ class QuizController extends Controller
         return [
             'student_pairs' => $studentPairs->map($pairLabel)->all(),
             'correct_pairs' => collect($correctPairs)->map($pairLabel)->all(),
+            'explanation' => $question->pembahasan ?? '',
         ];
     }
 

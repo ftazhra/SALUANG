@@ -72,7 +72,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function showMessage(element, message, error = false) {
         if (!element) return;
 
-        element.textContent = message;
+        element.textContent = window.SaluangMessages?.clean(message) || message;
         element.classList.toggle('is-error', error);
     }
 
@@ -84,7 +84,7 @@ document.addEventListener('DOMContentLoaded', () => {
         toast.id = 'gpAppToast';
         toast.setAttribute('role', 'status');
         toast.setAttribute('aria-live', 'polite');
-        toast.textContent = message;
+        toast.textContent = window.SaluangMessages?.clean(message) || message;
         toast.style.position = 'fixed';
         toast.style.right = '20px';
         toast.style.bottom = '20px';
@@ -513,7 +513,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     deletePhotoButton.hidden = true;
                     photoFilename.textContent = 'Foto profil berhasil dihapus.';
                 } catch (error) {
-                    photoFilename.textContent = error.message;
+                    photoFilename.textContent = window.SaluangMessages?.clean(error.message) || error.message;
                     deletePhotoButton.disabled = false;
                     throw error;
                 }

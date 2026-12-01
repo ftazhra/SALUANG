@@ -27,6 +27,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const toast = document.getElementById('geToast');
     let questions = [];
     let selectedQuestion = null;
+    let canManage = false;
     let pendingDelete = null;
     let toastTimer = null;
     const TYPE_LABELS = {
@@ -47,7 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function showToast(message, isError = false) {
         if (!toast) return;
         clearTimeout(toastTimer);
-        toast.textContent = message;
+        toast.textContent = window.SaluangMessages?.clean(message) || message;
         toast.classList.toggle('is-error', isError);
         toast.hidden = false;
         toastTimer = setTimeout(() => {
@@ -150,6 +151,7 @@ document.addEventListener('DOMContentLoaded', () => {
             questions = Array.isArray(result.questions)
                 ? result.questions
                 : [];
+            canManage = Boolean(result.can_manage);
             renderSummary();
             renderGrid();
             if (selectedQuestion) {
@@ -229,7 +231,7 @@ document.addEventListener('DOMContentLoaded', () => {
             button.addEventListener('click', () => {
                 if (question) {
                     showQuestion(question);
-                } else {
+                } else if (canManage) {
                     openQuestionForm(null, number);
                 }
             });
@@ -374,6 +376,8 @@ document.addEventListener('DOMContentLoaded', () => {
             'is-published',
             Boolean(question.is_published)
         );
+        byId('geEditQuestion').hidden = !canManage;
+        byId('geDeleteQuestion').hidden = !canManage;
         renderQuestionContent(
             byId('geDetailContent'),
             question
@@ -870,7 +874,7 @@ document.addEventListener('DOMContentLoaded', () => {
     byId('geEditQuestion').addEventListener(
         'click',
         () => {
-            if (selectedQuestion) {
+            if (selectedQuestion && canManage) {
                 openQuestionForm(selectedQuestion);
             }
         }
@@ -881,7 +885,9 @@ document.addEventListener('DOMContentLoaded', () => {
     );
     byId('geDeleteQuestion').addEventListener(
         'click',
-        openDeleteModal
+        () => {
+            if (canManage) openDeleteModal();
+        }
     );
     /* =========================================
        10. TUTUP MODAL

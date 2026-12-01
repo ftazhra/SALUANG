@@ -125,6 +125,9 @@ class GuruMaterialPromptTest extends TestCase
             'password' => 'secret123',
             'role' => 'guru',
             'email' => null,
+            'sekolah' => 'Sekolah Uji',
+            'mata_pelajaran' => 'IPA',
+            'is_approved' => true,
         ]);
     }
 

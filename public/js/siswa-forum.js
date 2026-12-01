@@ -121,7 +121,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     function showMessage(id, message, isError = false) {
         const element = $(id);
-        element.textContent = message;
+        element.textContent = window.SaluangMessages?.clean(message) || message;
         element.classList.toggle('is-error', isError);
     }
     function makeElement(tag, className, text) {
@@ -444,7 +444,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 // Data terbaru diambil lagi dari MySQL.
                 await loadDiscussions(currentPage);
             } catch (error) {
-                deleteError.textContent = error.message;
+                deleteError.textContent = window.SaluangMessages?.clean(error.message) || error.message;
                 deleteError.hidden = false;
             } finally {
                 deletingDiscussionId = null;
@@ -763,7 +763,7 @@ document.addEventListener('DOMContentLoaded', function () {
             pendingReplyDelete = null;
             if (selectedDiscussionId === discussionId) await loadDetail(discussionId);
         } catch (error) {
-            replyDeleteError.textContent = error.message;
+            replyDeleteError.textContent = window.SaluangMessages?.clean(error.message) || error.message;
             replyDeleteError.hidden = false;
         } finally {
             deletingReply = false;

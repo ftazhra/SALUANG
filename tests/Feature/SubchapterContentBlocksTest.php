@@ -686,12 +686,13 @@ class SubchapterContentBlocksTest extends TestCase
             ->assertJsonMissing(['content' => 'Draft tidak boleh muncul.']);
     }
 
-    public function test_guru_cannot_edit_another_gurus_subchapter_blocks(): void
+    public function test_same_school_guru_can_edit_shared_subchapter_blocks(): void
     {
         $owner = $this->createUser('guru');
         $otherGuru = $this->createUser('guru');
         $chapter = $this->createChapter($owner);
         $subchapter = $chapter->subchapters()->create([
+            'created_by' => $owner->id,
             'nomor_subbab' => 1,
             'judul' => 'Subbab privat',
         ]);
@@ -704,9 +705,14 @@ class SubchapterContentBlocksTest extends TestCase
                     ['type' => 'text', 'content' => 'Tidak boleh disimpan.'],
                 ], true)
             )
-            ->assertNotFound();
+            ->assertOk()
+            ->assertJsonPath('subchapter.created_by', $owner->id);
 
-        $this->assertDatabaseCount('subchapter_content_blocks', 0);
+        $this->assertDatabaseCount('subchapter_content_blocks', 1);
+        $this->assertDatabaseHas('subchapters', [
+            'id' => $subchapter->id,
+            'created_by' => $owner->id,
+        ]);
     }
 
     private function materialDisk(): FilesystemAdapter
@@ -728,6 +734,8 @@ class SubchapterContentBlocksTest extends TestCase
             'password' => 'secret123',
             'role' => $role,
             'email' => null,
+            'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
             'sekolah' => in_array($role, ['guru', 'siswa'], true)
                 ? 'Sekolah Uji'
                 : null,

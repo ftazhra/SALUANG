@@ -20,7 +20,12 @@ document.addEventListener('DOMContentLoaded', () => {
         credentials: 'same-origin', headers: { 'Accept': 'application/json' }
     }).then(async response => {
         const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.message || 'Gagal memuat catatan Guru.');
+        if (!response.ok) {
+            throw new Error(window.SaluangMessages?.clean(
+                `HTTP ${response.status}`,
+                'Catatan Guru belum dapat dimuat. Silakan coba kembali.'
+            ) || 'Catatan Guru belum dapat dimuat. Silakan coba kembali.');
+        }
         content.replaceChildren();
         const notes = Array.isArray(result.notes) ? result.notes : [];
         if (!notes.length) {
@@ -47,5 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
             item.append(author, metadata, body);
             content.append(item);
         });
-    }).catch(error => { content.textContent = error.message; });
+    }).catch(error => {
+        content.textContent = window.SaluangMessages?.clean(error) || 'Catatan Guru belum dapat dimuat. Silakan coba kembali.';
+    });
 });

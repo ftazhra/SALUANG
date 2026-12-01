@@ -11,6 +11,7 @@ class EvaluationQuestion extends Model
     */
     protected $fillable = [
         'user_id',
+        'created_by',
         'nomor_soal',
         'tipe_soal',
         'pertanyaan',
@@ -38,5 +39,10 @@ class EvaluationQuestion extends Model
     public function guru(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 }

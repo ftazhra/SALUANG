@@ -16,7 +16,7 @@
         <label class="pr-field" for="prChapter"><strong>Bab</strong>
             <select id="prChapter"><option value="all">Semua Bab</option>
                 @foreach(($chapters ?? []) as $chapter)
-                    <option value="{{ $chapter['id'] }}">{{ $chapter['title'] }}</option>
+                    <option value="{{ $chapter['id'] }}">{{ $chapter['display_title'] ?? $chapter['title'] }}</option>
                 @endforeach
             </select>
         </label>

@@ -174,7 +174,10 @@ class SchoolAccessAuthorizationTest extends TestCase
         $this->getJson('/siswa/evaluations/teachers')
             ->assertOk()
             ->assertJsonPath('default_teacher_id', null)
-            ->assertJsonPath('message', 'Evaluasi Akhir belum tersedia untuk sekolah ini.');
+            ->assertJsonPath(
+                'message',
+                'Konfigurasi bank Evaluasi Akhir lama tidak menunjuk ke bank valid di sekolah ini.'
+            );
         $this->getJson("/siswa/evaluations/teachers/{$teacherB->id}/state")
             ->assertNotFound();
     }

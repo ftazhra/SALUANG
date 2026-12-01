@@ -82,7 +82,7 @@ document.addEventListener('DOMContentLoaded', function() {
             );
 
         } catch (err) {
-            error.textContent = err.message;
+            error.textContent = window.SaluangMessages?.clean(err.message) || err.message;
         } finally {
             button.disabled = false;
         }

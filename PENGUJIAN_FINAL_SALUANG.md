@@ -16,7 +16,7 @@ Pencarian mencakup referensi Blade, CSS, JavaScript, isi JSON dashboard, serta n
 
 | Path gambar yang tidak tersedia | Lokasi dan fitur | Temuan dan dampak |
 | --- | --- | --- |
-| `images/lesson-ekosistem-lahan-basah.png` | `resources/views/siswa/partials/bab.blade.php` pada gambar prompt “Yuk, Pikirkan”; juga key `ecosystem` di JSON `resources/views/siswa/dashboard.blade.php`. | Referensi Blade langsung. Elemen `<img>` memiliki `onerror="this.hidden=true"`, sehingga gambar prompt tidak tampil jika gagal dimuat. Tidak ditemukan pengganti yang terbukti sesuai. |
+| `images/lesson-ekosistem-lahan-basah.png` | Sebelumnya dipakai pada gambar prompt “Yuk, Pikirkan” dan key `ecosystem` dashboard Siswa. | File tidak ada dan memberi HTTP 404. Kedua referensi kini menggunakan aset lokal yang sudah tersedia, `images/lesson-interaksi-makhluk-hidup.png`, yang menggambarkan ekosistem sungai/lahan basah; request aset fallback memberi HTTP 200. |
 | `images/lesson-pelestarian-lingkungan.png` | Key `conservation` di JSON `resources/views/siswa/dashboard.blade.php`. | Tidak ditemukan pembacaan key tersebut oleh JavaScript aktif. Tidak ada dampak tampilan yang teramati. |
 | `images/evaluasi/air-sungai.png` | Key `airSungai` di JSON dashboard Siswa. | Referensi konfigurasi saja; konsumen aktif tidak ditemukan. |
 | `images/evaluasi/burung-rangkong.png` | Key `burungRangkong` di JSON dashboard Siswa. | Referensi konfigurasi saja; konsumen aktif tidak ditemukan. Berbeda dari file `public/images/burung-rangkong.png` yang sudah berstatus terhapus di Git; file terhapus itu tidak dipulihkan. |
@@ -108,8 +108,8 @@ Semua hasil adalah **pemeriksaan statis saja**; dashboard tidak dibuka dengan ak
 
 ## 8. Masalah dan prioritas
 
-- **P3 — Gambar prompt materi tidak tersedia.** `lesson-ekosistem-lahan-basah.png` tidak ditemukan dan gambar prompt disembunyikan oleh handler `onerror`. Dampak terbatas pada ilustrasi; teks dan alur materi tidak diubah. Tidak ada pengganti yang aman untuk dipilih.
-- **P3 — Delapan key gambar JSON tidak memiliki file.** Key tersebut tidak ditemukan dipakai oleh JavaScript lokal aktif. Tidak ada perubahan karena pemakai dinamis/eksternal belum dapat dikesampingkan.
+- **Ditangani — Aset prompt ekosistem.** `lesson-ekosistem-lahan-basah.png` tidak tersedia; prompt dan key `ecosystem` kini menggunakan aset lokal bertema ekosistem yang sudah dipakai halaman pengenalan Bab. Tidak ada gambar baru yang dibuat.
+- **P3 — Tujuh key gambar JSON lain belum memiliki file.** Key tersebut tidak ditemukan dipakai oleh JavaScript lokal aktif. Tidak ada perubahan karena pemakai dinamis/eksternal belum dapat dikesampingkan.
 - **Bukan kegagalan fitur — API 401 pada `/siswa-preview`.** Halaman pratinjau tidak memiliki sesi autentikasi; data materi/forum terproteksi tidak tersedia. Ini membatasi pengujian, bukan bukti kegagalan akun yang telah login.
 - Tidak ada masalah baru yang terverifikasi pada halaman publik, formulir autentikasi, atau drawer Siswa yang diuji di browser.
 

@@ -21,7 +21,7 @@
                     IPA untuk siswa melalui SALUANG.
                 </p>
                 <small class="gd-muted">
-                    Materi terbit Guru lain di sekolah yang sama dapat dibaca, tetapi hanya dapat dikelola oleh pemiliknya.
+                    Guru IPA di sekolah yang sama dapat mengelola materi bersama. Nama Guru pembuat tetap ditampilkan.
                 </small>
             </div>
             <button type="button" class="gm-btn gm-btn-primary" id="gmAddChapter">
@@ -229,10 +229,10 @@
                         Yuk, Pikirkan!
                     </label>
                     <p class="gm-field-help">
-                        Tuliskan satu pertanyaan untuk dipikirkan siswa.
+                        Tuliskan satu pertanyaan pemantik untuk membantu siswa memahami materi.
                     </p>
                     <textarea id="gmChapterTriggerQuestion" class="gm-multiline-input" rows="3"
-                        placeholder="Tuliskan satu pertanyaan untuk dipikirkan siswa"></textarea>
+                        placeholder="Tuliskan satu pertanyaan pemantik untuk membantu siswa memahami materi."></textarea>
                     <small>
                         Pertanyaan ini akan ditampilkan kepada Siswa pada halaman Pengenalan Bab.
                     </small>
@@ -324,6 +324,7 @@
                     <div class="gm-field">
                         <label for="gmActivityType">Jenis Aktivitas Pembelajaran</label>
                         <select id="gmActivityType" class="gm-multiline-input">
+                            <option value="" disabled selected>Pilih jenis aktivitas</option>
                             <option value="Ayo Mengamati!">Ayo Mengamati!</option>
                             <option value="Ayo Berpikir!">Ayo Berpikir!</option>
                             <option value="Ayo Berdiskusi!">Ayo Berdiskusi!</option>
@@ -332,7 +333,7 @@
                             <option value="Ayo Berlatih!">Ayo Berlatih!</option>
                         </select>
                     </div>
-                    <p class="gm-field-help">Atur jenis aktivitas, lalu tulis isinya di editor teks tepat di bawah ini.
+                    <p class="gm-field-help">Pilih jenis aktivitas yang sesuai, lalu tulis isinya di editor teks tepat di bawah ini.
                     </p>
                 </div>
                 {{-- EDITOR ISI MATERI --}}

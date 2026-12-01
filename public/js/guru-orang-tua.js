@@ -42,6 +42,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let chatRequestVersion = 0;
     let pendingMessage = null;
     let lastActivitySentAt = 0;
+    let activityTrackingDisabled = false;
     /* 02. HELPER */
     function displayValue(value) {
         const text = String(value ?? '').trim();
@@ -67,7 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const icon = document.createElement('i');
         icon.className = 'bi bi-info-circle';
         const text = document.createElement('p');
-        text.textContent = message;
+        text.textContent = window.SaluangMessages?.clean(message) || message;
         placeholder.append(icon, text);
         return placeholder;
     }
@@ -112,9 +113,13 @@ document.addEventListener('DOMContentLoaded', () => {
         unreadCount.textContent = unread ? `${unread} pesan belum dibaca` : '';
     }
     function sendActivity() {
-        if (document.visibilityState !== 'visible' || Date.now() - lastActivitySentAt < 30000) return;
+        if (
+            activityTrackingDisabled
+            || document.visibilityState !== 'visible'
+            || Date.now() - lastActivitySentAt < 30000
+        ) return;
         lastActivitySentAt = Date.now();
-        fetch('/chat/presence/activity', {
+        fetch('/guru/parent-contacts/activity', {
             method: 'POST',
             credentials: 'same-origin',
             keepalive: true,
@@ -123,8 +128,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
                 'X-Requested-With': 'XMLHttpRequest'
             }
+        }).then(response => {
+            if (!response.ok || response.redirected) {
+                activityTrackingDisabled = true;
+                if (selectedId) {
+                    setText(
+                        presenceText,
+                        'Status aktivitas tidak dapat diperbarui; chat tetap dapat digunakan.'
+                    );
+                }
+            }
         }).catch(() => {
-            lastActivitySentAt = 0;
+            activityTrackingDisabled = true;
+            if (selectedId) {
+                setText(
+                    presenceText,
+                    'Status aktivitas tidak dapat diperbarui; chat tetap dapat digunakan.'
+                );
+            }
         });
     }
     ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(eventName => {
@@ -208,7 +229,7 @@ document.addEventListener('DOMContentLoaded', () => {
         chatInput.disabled = false;
         sendButton.disabled = false;
         loadConversation().then(() => loadPresence()).catch(error => {
-            setText(presenceText, error.message);
+            setText(presenceText, window.SaluangMessages?.clean(error.message) || error.message);
         });
         renderContacts();
     }
@@ -360,7 +381,7 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             contactCount.textContent = '0 kontak';
             contactList.replaceChildren(
-                showMessage(error.message)
+                showMessage(window.SaluangMessages?.clean(error.message) || error.message)
             );
         } finally {
             if (activeRequest === controller) {
@@ -528,13 +549,16 @@ document.addEventListener('DOMContentLoaded', () => {
             chatMessages.scrollTop = chatMessages.scrollHeight;
         } catch (error) {
             if (version !== chatRequestVersion) return;
-            chatMessages.replaceChildren(showMessage(error.message));
+            chatMessages.replaceChildren(showMessage(window.SaluangMessages?.clean(error.message) || error.message));
         }
     }
     window.setInterval(async () => {
         if (!selectedId || page.hidden || document.visibilityState !== 'visible') return;
         await loadConversation();
-        loadPresence().catch(error => setText(presenceText, error.message));
+        loadPresence().catch(error => setText(
+            presenceText,
+            window.SaluangMessages?.clean(error.message) || error.message
+        ));
     }, 20000);
     /* 09. KIRIM BALASAN CHAT INTERNAL */
     chatForm.addEventListener('submit', async (event) => {
@@ -563,7 +587,7 @@ document.addEventListener('DOMContentLoaded', () => {
             chatInput.value = '';
             await loadConversation();
         } catch (error) {
-            chatMessages.replaceChildren(showMessage(error.message));
+            chatMessages.replaceChildren(showMessage(window.SaluangMessages?.clean(error.message) || error.message));
         } finally {
             if (selectedId) sendButton.disabled = false;
         }
@@ -574,6 +598,6 @@ document.addEventListener('DOMContentLoaded', () => {
     );
     renderContacts();
     openRequestedConversation().catch(error => {
-        chatMessages.replaceChildren(showMessage(error.message));
+        chatMessages.replaceChildren(showMessage(window.SaluangMessages?.clean(error.message) || error.message));
     });
 });

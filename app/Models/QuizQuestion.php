@@ -10,6 +10,7 @@ class QuizQuestion extends Model
     protected $table = 'quiz_questions';
     protected $fillable = [
         'subchapter_id',
+        'created_by',
         'nomor_soal',
         'activity_type',
         'activity_payload',
@@ -36,5 +37,10 @@ class QuizQuestion extends Model
     public function subchapter(): BelongsTo
     {
         return $this->belongsTo(Subchapter::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 }

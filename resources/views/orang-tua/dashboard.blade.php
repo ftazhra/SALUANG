@@ -15,12 +15,12 @@
 
     <link rel="stylesheet" href="{{ asset('css/guru.css') }}?v=10">
     <link rel="stylesheet" href="{{ asset('css/siswa-beranda.css') }}?v=4">
-    <link rel="stylesheet" href="{{ asset('css/orang-tua-dashboard.css') }}?v=33">
+    <link rel="stylesheet" href="{{ asset('css/orang-tua-dashboard.css') }}?v=20261126r2">
     <link rel="stylesheet" href="{{ asset('css/guru-profil.css') }}?v=6">
     <link rel="stylesheet" href="{{ asset('css/orang-tua-aktivitas.css') }}?v=4">
     <link rel="stylesheet" href="{{ asset('css/orang-tua-hasil-belajar.css') }}?v=14">
     <link rel="stylesheet" href="{{ asset('css/orang-tua-progres.css') }}?v=6">
-    <link rel="stylesheet" href="{{ asset('css/orang-tua-chat.css') }}?v=8">
+    <link rel="stylesheet" href="{{ asset('css/orang-tua-chat.css') }}?v=20261126r2">
     <link rel="stylesheet" href="{{ asset('css/website-notifications.css') }}?v=6">
 
 </head>
@@ -346,7 +346,7 @@
          SCRIPT FITUR ORANG TUA
          ===================================================== --}}
 
-    <script src="{{ asset('js/orang-tua-aktivitas.js') }}?v=2" defer></script>
+    <script src="{{ asset('js/orang-tua-aktivitas.js') }}?v=20261126r1" defer></script>
     <script src="{{ asset('js/orang-tua-hasil-belajar.js') }}?v=8" defer></script>
     <script src="{{ asset('js/orang-tua-progres.js') }}?v=1" defer></script>
     <script src="{{ asset('js/orang-tua-profile.js') }}?v=5" defer></script>

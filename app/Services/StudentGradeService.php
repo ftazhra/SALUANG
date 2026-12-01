@@ -12,8 +12,7 @@ class StudentGradeService
     public function __construct(
         private EvaluationResultService $evaluationResults,
         private TeacherStudentAccessService $teacherStudentAccess
-    ) {
-    }
+    ) {}
 
     public function overview(int $teacherId, array $filters = []): array
     {
@@ -86,7 +85,7 @@ class StudentGradeService
             ->whereIn('id', $teacherIds)
             ->orderBy('name')
             ->get(['id', 'name'])
-            ->map(fn (object $teacher) => [
+            ->map(fn(object $teacher) => [
                 'teacher_id' => (int) $teacher->id,
                 'teacher_name' => $teacher->name,
                 ...$this->summaryForStudent((int) $teacher->id, (int) $student->id),
@@ -226,9 +225,12 @@ class StudentGradeService
             return [];
         }
 
+        $teacher = User::query()->where('role', 'guru')->findOrFail($teacherId);
+        $teacherIds = app(SchoolAccessService::class)->gradeTeacherIds($teacher);
+
         $query = DB::table('subchapters as subchapter')
             ->join('chapters as chapter', 'chapter.id', '=', 'subchapter.chapter_id')
-            ->where('chapter.user_id', $teacherId)
+            ->whereIn('chapter.user_id', $teacherIds)
             ->where('chapter.is_published', true)
             ->where('subchapter.is_published', true)
             ->whereExists(function ($questions) {
@@ -244,7 +246,7 @@ class StudentGradeService
 
         return $query->orderBy('subchapter.id')
             ->pluck('subchapter.id')
-            ->map(fn ($id) => (int) $id)
+            ->map(fn($id) => (int) $id)
             ->all();
     }
 

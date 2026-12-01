@@ -82,7 +82,7 @@
 
                     </div>
 
-                    <img src="{{ asset('images/lesson-ekosistem-lahan-basah.png') }}"
+                    <img src="{{ asset('images/lesson-interaksi-makhluk-hidup.png') }}"
                         alt="Ilustrasi ekosistem sungai" class="sd-prompt-image" loading="lazy"
                         onerror="this.hidden=true">
 

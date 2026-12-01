@@ -1,6 +1,8 @@
 *.log
 .DS_Store
 .env
+.env.preview
+.env.testing
 .env.backup
 .env.production
 .phpactor.json
@@ -24,5 +26,10 @@ Homestead.yaml
 Thumbs.db
 
 storage/app.zip
+/storage/app/preview/
+/storage/app/public/preview/
+/storage/framework/cache/preview/
+/storage/framework/sessions-preview/
+/storage/logs/preview.log
 
 /SALUANG_MEDIA_PEMBELAJARAN.zip

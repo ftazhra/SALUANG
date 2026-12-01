@@ -393,6 +393,7 @@ document.addEventListener('DOMContentLoaded', function () {
         ) {
             window.saluangForumLoad();
         }
+        if (page === 5) document.dispatchEvent(new Event('saluang:evaluation-open'));
         updateActiveMenu();
         closeMobileSidebar();
         scrollTop();

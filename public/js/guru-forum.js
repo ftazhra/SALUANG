@@ -128,7 +128,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function showToast(message, isError = false) {
         clearTimeout(toastTimer);
-        toast.textContent = message;
+        toast.textContent = window.SaluangMessages?.clean(message) || message;
         toast.classList.toggle('is-error', isError);
         toast.hidden = false;
         toastTimer = setTimeout(() => {
@@ -559,7 +559,7 @@ document.addEventListener('DOMContentLoaded', () => {
             await openDiscussionDetail(discussionId);
             await loadDiscussions(currentPage);
         } catch (error) {
-            replyDeleteError.textContent = error.message;
+            replyDeleteError.textContent = window.SaluangMessages?.clean(error.message) || error.message;
             replyDeleteError.hidden = false;
         } finally {
             deletingReply = false;

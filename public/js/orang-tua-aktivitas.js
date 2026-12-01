@@ -47,7 +47,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         ? 'Atribusi Guru belum terverifikasi'
                         : `Guru ${item.teacher_name || 'Guru'}`)
                     : item.chapter_title,
-                item.subchapter_title,
+                (chapters.find(c => String(c.id) === String(item.chapter_id))?.subchapters || [])
+                    .find(sub => String(sub.id) === String(item.subchapter_id))?.display_title || item.subchapter_title,
                 item.type === 'evaluasi' ? null : item.detail
             ].filter(Boolean);
             main.append(insert('span', parts.join(' · '), 'pa-entry-detail'));
@@ -60,7 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
     chapter?.addEventListener('change', () => {
         subchapter.replaceChildren(new Option('Semua Subbab', 'all'));
         const chosen = chapters.find(item => String(item.id) === chapter.value);
-        (chosen?.subchapters || []).forEach(item => subchapter.add(new Option(item.title || 'Subbab', String(item.id))));
+        (chosen?.subchapters || []).forEach(item => subchapter.add(new Option(item.display_title || `${chosen.number}.${item.number} ${item.title || 'Subbab'}`, String(item.id))));
         draw();
     });
     subchapter?.addEventListener('change', draw);

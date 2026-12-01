@@ -209,7 +209,7 @@
 
                                 <div class="sd-eval-intro-start">
 
-                                    <button type="button" class="sd-eval-primary" data-eval-open="quiz">
+                                    <button type="button" class="sd-eval-primary" data-eval-open="quiz" disabled>
                                         Mulai Evaluasi
                                     </button>
 

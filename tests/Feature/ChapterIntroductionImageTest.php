@@ -278,6 +278,8 @@ class ChapterIntroductionImageTest extends TestCase
             'password' => 'secret123',
             'role' => $role,
             'email' => null,
+            'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
             'sekolah' => in_array($role, ['guru', 'siswa'], true)
                 ? 'Sekolah Uji'
                 : null,

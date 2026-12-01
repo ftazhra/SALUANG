@@ -1,5 +1,7 @@
 <?php
+
 namespace App\Http\Controllers\Guru;
+
 use App\Http\Controllers\Controller;
 use App\Services\ProfilePhotoService;
 use Illuminate\Http\JsonResponse;
@@ -8,6 +10,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\File;
 use Illuminate\Validation\ValidationException;
+
 class ProfileController extends Controller
 {
     /*
@@ -75,11 +78,19 @@ class ProfileController extends Controller
             ]);
         }
 
-        // NIP/NIPK tidak dapat diubah melalui form ini.
+        if (
+            array_key_exists('mata_pelajaran', $data)
+            && $data['mata_pelajaran'] !== $user->mata_pelajaran
+        ) {
+            throw ValidationException::withMessages([
+                'mata_pelajaran' => 'Perubahan mata pelajaran harus diverifikasi melalui pengelola SALUANG.',
+            ]);
+        }
+
+        // NIP/NIPK, sekolah, dan mata pelajaran tidak dapat diubah melalui form ini.
         $user->name = $data['name'];
         $user->username = $data['username'];
         $user->email = $data['email'] ?? null;
-        $user->mata_pelajaran = $data['mata_pelajaran'] ?? null;
         $user->nomor_telepon = $data['nomor_telepon'] ?? null;
         $user->save();
         return response()->json([
@@ -103,8 +114,7 @@ class ProfileController extends Controller
     public function updatePhoto(
         Request $request,
         ProfilePhotoService $photos
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $this->ensureGuru($request);
         $request->validate([
             'photo' => [
@@ -135,8 +145,7 @@ class ProfileController extends Controller
     public function destroyPhoto(
         Request $request,
         ProfilePhotoService $photos
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $this->ensureGuru($request);
         $photos->remove($request->user());
 

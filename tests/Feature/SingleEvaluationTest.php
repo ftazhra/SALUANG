@@ -3,12 +3,16 @@
 namespace Tests\Feature;
 
 use App\Models\Chapter;
+use App\Models\EvaluationQuestion;
 use App\Models\User;
+use App\Services\EvaluationBankSelectionService;
 use App\Services\EvaluationResultService;
 use App\Services\ParentDashboardService;
+use App\Services\SchoolAccessService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class SingleEvaluationTest extends TestCase
@@ -31,6 +35,7 @@ class SingleEvaluationTest extends TestCase
             ->assertDontSee('sd-eval-teacher-options');
         $response->assertSee('id="sd-eval-quiz-next"', false)
             ->assertDontSee('id="sd-eval-quiz-finish"', false);
+        $response->assertSee('data-eval-open="quiz" disabled', false);
         $this->assertSame(
             1,
             substr_count($response->getContent(), 'data-eval-open="quiz"')
@@ -107,6 +112,7 @@ class SingleEvaluationTest extends TestCase
             ->where('nomor_soal', 1)
             ->first();
 
+        $this->completeLearningFixture($teacher, $student);
         $this->actingAs($student)
             ->getJson('/siswa/evaluations/teachers')
             ->assertOk()
@@ -226,6 +232,7 @@ class SingleEvaluationTest extends TestCase
                 ->assertCreated();
         }
 
+        $this->completeLearningFixture($teacher, $student);
         $this->travelTo(Carbon::parse('2026-11-20T01:00:00Z'));
         $started = $this->actingAs($student)
             ->postJson("/siswa/evaluations/teachers/{$teacher->id}/start")
@@ -295,22 +302,242 @@ class SingleEvaluationTest extends TestCase
         $this->actingAs($student)
             ->getJson('/siswa/evaluations/teachers')
             ->assertOk()
-            ->assertJsonPath('default_teacher_id', $teacher->id)
-            ->assertJsonPath('ready', false);
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false)
+            ->assertJsonPath(
+                'message',
+                'Belum ada bank Evaluasi Akhir valid. Bank harus memiliki tepat 15 soal pilihan ganda A–D lengkap dan terpublikasi.'
+            );
         $this->getJson("/siswa/evaluations/teachers/{$teacher->id}/state")
-            ->assertOk()
-            ->assertJsonPath('ready', false);
+            ->assertNotFound();
         $this->postJson("/siswa/evaluations/teachers/{$teacher->id}/start")
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('evaluasi');
+            ->assertNotFound();
 
         $this->assertDatabaseCount('evaluation_attempts', 0);
+    }
+
+    public function test_unpublished_or_incomplete_banks_are_not_selectable(): void
+    {
+        $teacher = $this->createUser('guru', 'incomplete-eval-teacher');
+        $manager = $this->createUser('guru', 'incomplete-eval-manager');
+        $student = $this->createUser('siswa', 'incomplete-eval-student');
+        config(['app.evaluation_manager_teacher_id' => $manager->id]);
+
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false)
+            ->assertJsonPath(
+                'message',
+                'Belum ada soal Evaluasi Akhir yang diterbitkan Guru di sekolah ini.'
+            );
+
+        foreach (range(1, 15) as $number) {
+            $question = $this->question($number);
+            $question['is_published'] = $number < 15;
+            $this->actingAs($teacher)
+                ->postJson('/guru/evaluations/questions', $question)
+                ->assertCreated();
+        }
+
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false)
+            ->assertJsonPath(
+                'message',
+                'Belum ada bank Evaluasi Akhir valid. Bank harus memiliki tepat 15 soal pilihan ganda A–D lengkap dan terpublikasi.'
+            );
+        $this->actingAs($teacher)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(15, 'questions');
+        $this->actingAs($manager)
+            ->putJson('/guru/evaluations/active-bank', [
+                'teacher_id' => $teacher->id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('teacher_id');
+        $this->assertDatabaseCount('school_evaluation_settings', 0);
+        $this->actingAs($student)
+            ->postJson("/siswa/evaluations/teachers/{$teacher->id}/start")
+            ->assertNotFound();
+        $this->assertDatabaseCount('evaluation_attempts', 0);
+    }
+
+    public function test_designated_teacher_can_create_and_repair_bank_independently_of_student_readiness(): void
+    {
+        $teacher = $this->createUser('guru', 'evaluation-bank-owner');
+        $student = $this->createUser('siswa', 'evaluation-bank-student');
+        config(['app.evaluation_manager_teacher_id' => $teacher->id]);
+
+        $this->actingAs($teacher)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(0, 'questions');
+
+        foreach (range(1, 15) as $number) {
+            $this->postJson('/guru/evaluations/questions', $this->question($number))
+                ->assertCreated();
+        }
+
+        $question = EvaluationQuestion::query()
+            ->where('user_id', $teacher->id)
+            ->where('nomor_soal', 1)
+            ->firstOrFail();
+
+        $this->actingAs($teacher)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(15, 'questions');
+        $this->completeLearningFixture($teacher, $student);
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', $teacher->id)
+            ->assertJsonPath('ready', true);
+
+        $unpublished = $this->question(1);
+        $unpublished['is_published'] = false;
+        $this->actingAs($teacher)
+            ->putJson("/guru/evaluations/questions/{$question->id}", $unpublished)
+            ->assertOk();
+        $this->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(15, 'questions');
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false);
+
+        $this->actingAs($teacher)
+            ->putJson("/guru/evaluations/questions/{$question->id}", $this->question(1))
+            ->assertOk();
+    }
+
+    public function test_same_school_teacher_can_manage_active_bank_and_keep_creator_attribution(): void
+    {
+        $bankOwner = $this->createUser('guru', 'shared-eval-bank-owner');
+        $collaborator = $this->createUser('guru', 'shared-eval-collaborator');
+        $student = $this->createUser('siswa', 'shared-eval-student');
+        config(['app.evaluation_default_teacher_id' => $bankOwner->id]);
+
+        $this->actingAs($collaborator)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('bank_teacher_id', $bankOwner->id)
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(0, 'questions');
+
+        $created = $this->postJson(
+            '/guru/evaluations/questions',
+            $this->question(1)
+        )
+            ->assertCreated()
+            ->assertJsonPath('question.user_id', $bankOwner->id)
+            ->assertJsonPath('question.created_by', $collaborator->id);
+        $questionId = (int) $created->json('question.id');
+
+        $this->actingAs($bankOwner)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('bank_teacher_id', $bankOwner->id)
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonPath('questions.0.created_by', $collaborator->id);
+
+        $updated = $this->question(1);
+        $updated['pertanyaan'] = 'Diperbarui oleh pemilik bank';
+        $this->actingAs($bankOwner)
+            ->putJson("/guru/evaluations/questions/{$questionId}", $updated)
+            ->assertOk()
+            ->assertJsonPath('question.user_id', $bankOwner->id)
+            ->assertJsonPath('question.created_by', $collaborator->id);
+
+        $this->actingAs($collaborator)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('questions.0.pertanyaan', 'Diperbarui oleh pemilik bank');
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false);
+    }
+
+    public function test_pending_non_ipa_and_other_school_teachers_cannot_manage_evaluations(): void
+    {
+        $owner = $this->createUser('guru', 'approved-eval-bank-owner');
+        $pending = $this->createUser('guru', 'pending-eval-teacher');
+        $nonIpa = $this->createUser('guru', 'non-ipa-eval-teacher');
+        $otherSchool = $this->createUser('guru', 'other-school-eval-teacher');
+        $pending->update(['is_approved' => false]);
+        $nonIpa->update(['mata_pelajaran' => 'Matematika']);
+        $otherSchool->update(['sekolah' => 'Sekolah Berbeda']);
+        $this->assertFalse((bool) $pending->fresh()->is_approved);
+        $this->assertFalse(
+            app(SchoolAccessService::class)
+                ->isAuthorizedIpaTeacher($pending->fresh())
+        );
+        config(['app.evaluation_default_teacher_id' => $owner->id]);
+
+        $this->actingAs($owner)
+            ->postJson('/guru/evaluations/questions', $this->question(1))
+            ->assertCreated();
+
+        foreach ([$pending, $nonIpa] as $unauthorizedTeacher) {
+            $this->actingAs($unauthorizedTeacher)
+                ->getJson('/guru/evaluations/questions')
+                ->assertForbidden();
+            $this->postJson('/guru/evaluations/questions', $this->question(2))
+                ->assertForbidden();
+        }
+        $this->actingAs($otherSchool)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('bank_teacher_id', null)
+            ->assertJsonPath('can_manage', false)
+            ->assertJsonCount(0, 'questions');
+        $this->postJson('/guru/evaluations/questions', $this->question(2))
+            ->assertStatus(409);
+
+        $this->assertDatabaseCount('evaluation_questions', 1);
+        $this->assertDatabaseHas('evaluation_questions', [
+            'user_id' => $owner->id,
+            'created_by' => $owner->id,
+        ]);
+    }
+
+    public function test_owners_can_manage_their_banks_when_multiple_ready_banks_are_unresolved(): void
+    {
+        $firstTeacher = $this->createUser('guru', 'ambiguous-bank-owner-one');
+        $secondTeacher = $this->createUser('guru', 'ambiguous-bank-owner-two');
+
+        foreach ([$firstTeacher, $secondTeacher] as $teacher) {
+            $this->seedEvaluationBank($teacher, 15);
+        }
+
+        config(['app.evaluation_default_teacher_id' => null]);
+        foreach ([$firstTeacher, $secondTeacher] as $teacher) {
+            $this->actingAs($teacher)
+                ->getJson('/guru/evaluations/questions')
+                ->assertOk()
+                ->assertJsonPath('can_manage', true)
+                ->assertJsonCount(15, 'questions');
+        }
     }
 
     public function test_teacher_can_explicitly_convert_legacy_questions_before_student_attempt(): void
     {
         $teacher = $this->createUser('guru', 'convert-eval-teacher');
         $otherTeacher = $this->createUser('guru', 'convert-eval-other-teacher');
+        $otherTeacher->update(['sekolah' => 'Sekolah Lain']);
         $unassignedStudent = $this->createUser('siswa', 'convert-eval-unassigned-student');
 
         foreach (range(1, 15) as $number) {
@@ -381,10 +608,10 @@ class SingleEvaluationTest extends TestCase
             $payload['pertanyaan'] = "Soal pilihan ganda hasil konversi {$number}";
             $this->actingAs($teacher)
                 ->putJson('/guru/evaluations/questions/'
-                    .DB::table('evaluation_questions')
-                        ->where('user_id', $teacher->id)
-                        ->where('nomor_soal', $number)
-                        ->value('id'), $payload)
+                    . DB::table('evaluation_questions')
+                    ->where('user_id', $teacher->id)
+                    ->where('nomor_soal', $number)
+                    ->value('id'), $payload)
                 ->assertOk()
                 ->assertJsonPath('question.tipe_soal', 'pilihan_ganda')
                 ->assertJsonPath('question.is_published', true);
@@ -408,6 +635,7 @@ class SingleEvaluationTest extends TestCase
             'Gambar lama',
             json_decode($archivedQuestion['konten_soal'], true)['items'][0]['label']
         );
+        $this->completeLearningFixture($teacher, $unassignedStudent);
         $this->actingAs($unassignedStudent)
             ->getJson('/siswa/evaluations/teachers')
             ->assertOk()
@@ -493,84 +721,260 @@ class SingleEvaluationTest extends TestCase
         $firstTeacher = $this->createUser('guru', 'multi-eval-teacher-one');
         $secondTeacher = $this->createUser('guru', 'multi-eval-teacher-two');
         $unassignedTeacher = $this->createUser('guru', 'multi-eval-teacher-three');
+        $manager = $this->createUser('guru', 'multi-eval-manager');
+        $otherSchoolTeacher = $this->createUser('guru', 'multi-eval-other-school');
+        $otherSchoolTeacher->update(['sekolah' => 'Sekolah Berbeda']);
         $student = $this->createUser('siswa', 'multi-eval-student');
         $parent = $this->createUser('orang_tua', 'multi-eval-parent');
         $this->assignTeacher($firstTeacher, $student);
         $this->assignTeacher($secondTeacher, $student);
         $this->linkParent($student, $parent);
+        config(['app.evaluation_manager_teacher_id' => $manager->id]);
 
         foreach ([$firstTeacher, $secondTeacher] as $teacher) {
-            foreach (range(1, 15) as $number) {
-                $this->actingAs($teacher)
-                    ->postJson('/guru/evaluations/questions', $this->question($number))
-                    ->assertCreated();
-            }
+            $this->seedEvaluationBank($teacher, 15, 15, "{$teacher->username} soal ");
         }
 
-        config(['app.evaluation_default_teacher_id' => null]);
-        $this->actingAs($student)
-            ->getJson('/siswa/evaluations/teachers')
-            ->assertOk()
-            ->assertJsonPath('default_teacher_id', null)
-            ->assertJsonPath('message', 'Bank Evaluasi bersama belum ditetapkan.');
         config(['app.evaluation_default_teacher_id' => $firstTeacher->id]);
+        $this->completeLearningFixture($firstTeacher, $student);
         $this->actingAs($student)
             ->getJson('/siswa/evaluations/teachers')
             ->assertOk()
             ->assertJsonPath('default_teacher_id', $firstTeacher->id)
             ->assertJsonPath('ready', true);
 
+        config(['app.evaluation_default_teacher_id' => null]);
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false)
+            ->assertJsonPath(
+                'message',
+                'Ada beberapa bank Evaluasi Akhir yang valid. Guru penanggung jawab perlu menetapkan satu bank.'
+            );
+
+        $this->actingAs($firstTeacher)
+            ->putJson('/guru/evaluations/active-bank', [
+                'teacher_id' => $secondTeacher->id,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($manager)
+            ->getJson('/guru/evaluations/banks')
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(2, 'banks');
+
+        $this->actingAs($manager)
+            ->putJson('/guru/evaluations/active-bank', [
+                'teacher_id' => $secondTeacher->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('active_teacher_id', $secondTeacher->id);
+        $this->actingAs($manager)
+            ->putJson('/guru/evaluations/active-bank', [
+                'teacher_id' => $otherSchoolTeacher->id,
+            ])
+            ->assertNotFound();
+        $this->assertDatabaseHas('school_evaluation_settings', [
+            'school_identity' => 'sekolah uji',
+            'active_teacher_id' => $secondTeacher->id,
+            'updated_by' => $manager->id,
+        ]);
+
+        $activeQuestions = $this->actingAs($firstTeacher)
+            ->getJson('/guru/evaluations/questions')
+            ->assertOk()
+            ->assertJsonPath('bank_teacher_id', $secondTeacher->id)
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(15, 'questions');
+        $activeQuestionId = (int) $activeQuestions->json('questions.0.id');
+        $activeQuestion = $this->question(1);
+        $activeQuestion['pertanyaan'] = 'multi-eval-teacher-two soal 1';
+        $this->putJson(
+            "/guru/evaluations/questions/{$activeQuestionId}",
+            $activeQuestion
+        )->assertOk();
+        $this->assertDatabaseHas('evaluation_questions', [
+            'id' => $activeQuestionId,
+            'user_id' => $secondTeacher->id,
+            'created_by' => $secondTeacher->id,
+        ]);
+
+        config(['app.evaluation_default_teacher_id' => $firstTeacher->id]);
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', $secondTeacher->id)
+            ->assertJsonPath('ready', true);
+
         $firstPath = "/siswa/evaluations/teachers/{$firstTeacher->id}";
         $secondPath = "/siswa/evaluations/teachers/{$secondTeacher->id}";
-        $this->getJson("{$firstPath}/state")
+        $this->getJson("{$firstPath}/state")->assertNotFound();
+        $this->getJson("{$secondPath}/state")
             ->assertOk()
             ->assertJsonPath('ready', true)
             ->assertJsonPath('passed', false);
-        $this->getJson("{$secondPath}/state")->assertNotFound();
 
-        $firstStart = $this->postJson("{$firstPath}/start")
+        $secondStart = $this->postJson("{$secondPath}/start")
             ->assertOk()
             ->assertJsonCount(15, 'questions');
-        $this->postJson("{$secondPath}/start")->assertNotFound();
+        $this->assertStringContainsString(
+            'multi-eval-teacher-two',
+            $secondStart->json('questions.0.pertanyaan')
+        );
         $this->assertDatabaseHas('evaluation_attempts', [
-            'id' => $firstStart->json('attempt_id'),
+            'id' => $secondStart->json('attempt_id'),
             'user_id' => $student->id,
-            'teacher_id' => $firstTeacher->id,
+            'teacher_id' => $secondTeacher->id,
         ]);
-        $this->putJson("{$firstPath}/answers", [
+        $this->postJson("{$firstPath}/start")->assertNotFound();
+        $this->putJson("{$secondPath}/answers", [
             'answers' => array_fill_keys(array_map('strval', range(1, 15)), 'A'),
         ])->assertOk();
-        $this->postJson("{$firstPath}/finish")
+        $this->postJson("{$secondPath}/finish")
             ->assertOk()
             ->assertJsonPath('score', 100);
 
-        $this->getJson("{$firstPath}/state")
+        $this->getJson("{$secondPath}/state")
             ->assertOk()
             ->assertJsonPath('passed', true)
             ->assertJsonPath('attempt.score', 100);
-        $this->postJson("{$firstPath}/start")->assertStatus(409);
+        $this->postJson("{$secondPath}/start")->assertStatus(409);
+        $this->assertDatabaseCount('evaluation_attempts', 1);
+
+        $this->actingAs($manager)
+            ->putJson('/guru/evaluations/active-bank', [
+                'teacher_id' => $firstTeacher->id,
+            ])
+            ->assertOk();
+        $this->actingAs($student)
+            ->getJson("{$secondPath}/state")
+            ->assertOk()
+            ->assertJsonPath('passed', true);
+        $this->assertDatabaseHas('evaluation_attempts', [
+            'id' => $secondStart->json('attempt_id'),
+            'teacher_id' => $secondTeacher->id,
+            'score' => 100,
+        ]);
 
         $results = app(EvaluationResultService::class);
-        $this->assertSame(
-            [$firstTeacher->id],
-            array_column($results->completedForTeacher((int) $firstTeacher->id, [$student->id]), 'teacher_id')
-        );
-        $this->assertSame([], $results->completedForTeacher((int) $secondTeacher->id, [$student->id]));
+        // Authorized teachers share visibility, not bank ownership or attempts.
+        foreach ([$firstTeacher, $secondTeacher, $unassignedTeacher, $manager] as $viewer) {
+            $sharedResults = $results->completedForTeacher((int) $viewer->id, [$student->id]);
+            $this->assertCount(1, $sharedResults);
+            $this->assertSame((int) $secondTeacher->id, $sharedResults[0]['teacher_id']);
+            $this->assertSame((int) $secondStart->json('attempt_id'), $sharedResults[0]['id']);
+            $this->assertSame(100.0, (float) $sharedResults[0]['score']);
+        }
+        $this->assertSame([], $results->completedForTeacher((int) $otherSchoolTeacher->id, [$student->id]));
         $parentDashboard = app(ParentDashboardService::class)->dashboard($parent);
         $this->assertEqualsCanonicalizing(
-            [$firstTeacher->id, $secondTeacher->id, $unassignedTeacher->id],
+            [$firstTeacher->id, $secondTeacher->id, $unassignedTeacher->id, $manager->id],
             array_column($parentDashboard['finalGrades'], 'teacher_id')
         );
-        $unassignedSummary = collect($parentDashboard['finalGrades'])
-            ->firstWhere('teacher_id', $unassignedTeacher->id);
-        $this->assertNull($unassignedSummary['evaluation_score']);
-        $this->assertNull($unassignedSummary['final_score']);
+        foreach ($parentDashboard['finalGrades'] as $summary) {
+            $this->assertSame(100.0, (float) $summary['evaluation_score']);
+            $this->assertNull($summary['final_score']);
+        }
         $this->assertEqualsCanonicalizing(
-            [$firstTeacher->id],
+            [$secondTeacher->id],
             array_column($parentDashboard['learningResults'], 'teacher_id')
         );
+        $this->assertDatabaseCount('evaluation_attempts', 1);
         $this->getJson("/siswa/evaluations/teachers/{$unassignedTeacher->id}/state")
             ->assertNotFound();
+    }
+
+    public function test_default_evaluation_selection_uses_one_ready_bank_in_the_students_school(): void
+    {
+        $student = $this->createUser('siswa', 'school-scoped-eval-student');
+        $schoolTeacher = $this->createUser('guru', 'school-scoped-eval-teacher');
+        $incompleteSchoolTeacher = $this->createUser('guru', 'school-scoped-eval-incomplete');
+        $otherSchoolTeacherA = $this->createUser('guru', 'school-scoped-eval-other-a');
+        $otherSchoolTeacherB = $this->createUser('guru', 'school-scoped-eval-other-b');
+
+        $student->update(['sekolah' => 'SMP Negeri 21 Banjarmasin']);
+        $schoolTeacher->update(['sekolah' => 'SMPN 21 Banjarmasin']);
+        $incompleteSchoolTeacher->update(['sekolah' => 'SMP Negeri 21 Banjarmasin']);
+        $otherSchoolTeacherA->update(['sekolah' => 'SMP Negeri 22 Banjarmasin']);
+        $otherSchoolTeacherB->update(['sekolah' => 'SMP Negeri 22 Banjarmasin']);
+
+        $this->seedEvaluationBank($schoolTeacher, 15);
+        $this->seedEvaluationBank($incompleteSchoolTeacher, 14);
+        $this->seedEvaluationBank($otherSchoolTeacherA, 15);
+        $this->seedEvaluationBank($otherSchoolTeacherB, 15);
+
+        config(['app.evaluation_default_teacher_id' => null]);
+        $this->completeLearningFixture($schoolTeacher, $student);
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', $schoolTeacher->id)
+            ->assertJsonPath('ready', true)
+            ->assertJsonPath('message', null);
+
+        config(['app.evaluation_default_teacher_id' => $otherSchoolTeacherA->id]);
+        $this->actingAs($student)
+            ->getJson('/siswa/evaluations/teachers')
+            ->assertOk()
+            ->assertJsonPath('default_teacher_id', null)
+            ->assertJsonPath('ready', false);
+
+        config(['app.evaluation_default_teacher_id' => null]);
+        $this->postJson("/siswa/evaluations/teachers/{$schoolTeacher->id}/start")
+            ->assertOk()
+            ->assertJsonCount(15, 'questions');
+        $this->postJson("/siswa/evaluations/teachers/{$otherSchoolTeacherA->id}/start")
+            ->assertNotFound();
+    }
+
+    public function test_one_ready_bank_is_auto_selected_when_school_settings_table_is_missing(): void
+    {
+        $teacher = $this->createUser('guru', 'missing-settings-ready-bank');
+        $student = $this->createUser('siswa', 'missing-settings-ready-student');
+
+        foreach (range(1, 15) as $number) {
+            $this->actingAs($teacher)
+                ->postJson('/guru/evaluations/questions', $this->question($number))
+                ->assertCreated();
+        }
+
+        config(['app.evaluation_default_teacher_id' => null]);
+        Schema::shouldReceive('hasTable')
+            ->once()
+            ->with('school_evaluation_settings')
+            ->andReturn(false);
+
+        $selection = app(EvaluationBankSelectionService::class)
+            ->resolveActiveTeacher($student);
+
+        $this->assertSame($teacher->id, $selection['teacher_id']);
+        $this->assertSame('automatic', $selection['source']);
+    }
+
+    public function test_multiple_ready_banks_fail_closed_when_settings_table_is_missing(): void
+    {
+        $firstTeacher = $this->createUser('guru', 'missing-settings-bank-one');
+        $secondTeacher = $this->createUser('guru', 'missing-settings-bank-two');
+        $student = $this->createUser('siswa', 'missing-settings-multi-student');
+
+        $this->seedEvaluationBank($firstTeacher, 15);
+        $this->seedEvaluationBank($secondTeacher, 15);
+
+        config(['app.evaluation_default_teacher_id' => null]);
+        Schema::shouldReceive('hasTable')
+            ->twice()
+            ->with('school_evaluation_settings')
+            ->andReturn(false);
+
+        $selection = app(EvaluationBankSelectionService::class)
+            ->resolveActiveTeacher($student);
+
+        $this->assertNull($selection['teacher_id']);
+        $this->assertSame('selection_required', $selection['source']);
+        $this->assertStringContainsString('Terapkan migrasi', $selection['message']);
     }
 
     public function test_ambiguous_legacy_attempts_are_preserved_without_teacher_attribution(): void
@@ -611,7 +1015,7 @@ class SingleEvaluationTest extends TestCase
             'user_id' => $student->id,
             'teacher_id' => null,
             'question_snapshot' => json_encode(array_map(
-                fn (int $number) => [
+                fn(int $number) => [
                     'user_id' => $firstTeacher->id,
                     'nomor_soal' => $number,
                 ],
@@ -639,6 +1043,7 @@ class SingleEvaluationTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $this->completeLearningFixture($firstTeacher, $student);
         $teacherResponse = $this->actingAs($student)
             ->getJson('/siswa/evaluations/teachers')
             ->assertOk()
@@ -675,6 +1080,8 @@ class SingleEvaluationTest extends TestCase
     public function test_deleting_evaluation_question_archives_its_snapshot(): void
     {
         $teacher = $this->createUser('guru', 'evaluation-delete-archive-teacher');
+        $collaborator = $this->createUser('guru', 'evaluation-delete-collaborator');
+        config(['app.evaluation_default_teacher_id' => $teacher->id]);
         $question = $this->question(1);
         $question['is_published'] = false;
 
@@ -683,16 +1090,47 @@ class SingleEvaluationTest extends TestCase
             ->assertCreated();
         $questionId = (int) $created->json('question.id');
 
-        $this->deleteJson("/guru/evaluations/questions/{$questionId}")
+        $this->actingAs($collaborator)
+            ->deleteJson("/guru/evaluations/questions/{$questionId}")
             ->assertOk();
 
         $this->assertDatabaseHas('evaluation_question_archives', [
             'question_id' => $questionId,
-            'teacher_id' => $teacher->id,
+            'teacher_id' => $collaborator->id,
         ]);
+        $archive = DB::table('evaluation_question_archives')
+            ->where('question_id', $questionId)
+            ->first();
+        $this->assertSame(
+            $teacher->id,
+            json_decode($archive->question_snapshot, true)['created_by']
+        );
         $this->assertDatabaseMissing('evaluation_questions', [
             'id' => $questionId,
         ]);
+    }
+
+    private function seedEvaluationBank(
+        User $teacher,
+        int $count,
+        ?int $publishedCount = null,
+        string $questionPrefix = ''
+    ): void {
+        $publishedCount ??= $count;
+
+        foreach (range(1, $count) as $number) {
+            $question = $this->question($number);
+            $question['pertanyaan'] = $questionPrefix === ''
+                ? $question['pertanyaan']
+                : $questionPrefix . $number;
+            $question['is_published'] = $number <= $publishedCount;
+
+            EvaluationQuestion::create([
+                ...$question,
+                'user_id' => $teacher->id,
+                'created_by' => $teacher->id,
+            ]);
+        }
     }
 
     private function question(int $number): array
@@ -756,14 +1194,42 @@ class SingleEvaluationTest extends TestCase
         return $snapshot;
     }
 
+    // These bank/attempt scenarios require a student who has completed learning.
+    // Keep the production prerequisite enabled; use isolated test data only.
+    private function completeLearningFixture(User $teacher, User $student): void
+    {
+        $chapter = Chapter::create([
+            'user_id' => $teacher->id,
+            'nomor_bab' => 6,
+            'judul' => 'Bab VI',
+            'is_published' => true,
+        ]);
+        $subchapter = \App\Models\Subchapter::create([
+            'chapter_id' => $chapter->id,
+            'nomor_subbab' => 1,
+            'judul' => 'Materi uji',
+            'konten' => 'Materi uji',
+            'is_published' => true,
+        ]);
+        \App\Models\StudentSubchapterProgress::create([
+            'user_id' => $student->id,
+            'subchapter_id' => $subchapter->id,
+            'status' => 'completed',
+            'opened_at' => now()->subMinute(),
+            'completed_at' => now(),
+        ]);
+    }
+
     private function createUser(string $role, string $username): User
     {
         return User::create([
-            'name' => ucfirst($role).' SALUANG',
+            'name' => ucfirst($role) . ' SALUANG',
             'username' => $username,
             'password' => 'secret123',
             'role' => $role,
             'email' => null,
+            'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
             'sekolah' => in_array($role, ['guru', 'siswa'], true)
                 ? 'Sekolah Uji'
                 : null,

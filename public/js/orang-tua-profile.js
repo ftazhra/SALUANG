@@ -12,7 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const topbarAvatar = byId('parentTopbarAvatar');
 
     function message(element, value, isError = false) {
-        element.textContent = value;
+        element.textContent = window.SaluangMessages?.clean(value) || value;
         element.classList.toggle('is-error', isError);
     }
 
@@ -23,7 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
         toast.id = 'parentToast';
         toast.setAttribute('role', 'status');
         toast.setAttribute('aria-live', 'polite');
-        toast.textContent = message;
+        toast.textContent = window.SaluangMessages?.clean(message) || message;
         toast.style.position = 'fixed';
         toast.style.right = '20px';
         toast.style.bottom = '20px';
@@ -382,7 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     button.hidden = true;
                     status.textContent = result.message;
                 } catch (error) {
-                    status.textContent = error.message;
+                    status.textContent = window.SaluangMessages?.clean(error.message) || error.message;
                     button.disabled = false;
                     throw error;
                 }

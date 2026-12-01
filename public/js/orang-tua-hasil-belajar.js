@@ -6,6 +6,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const chapters = read('prChaptersJson') || [];
     const rows = read('prResultsJson') || [];
     const finalGrades = read('prFinalGradesJson') || [];
+    const chaptersById = new Map(chapters.map(chapter => [String(chapter.id), chapter]));
+    const subchaptersById = new Map();
+    chapters.forEach(chapter => {
+        (chapter.subchapters || []).forEach(subchapter => {
+            subchaptersById.set(String(subchapter.id), subchapter);
+        });
+    });
     const approved = read('prApprovedJson') === true;
     const chapterSelect = root.querySelector('#prChapter');
     const subSelect = root.querySelector('#prSubchapter');
@@ -14,6 +21,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const finalGradeRows = root.querySelector('#prFinalGradeRows');
     let activeType = 'semua';
     let openResultKey = null;
+
+    function chapterTitle(result) {
+        const chapter = chaptersById.get(String(result.chapter_id));
+        return chapter?.display_title || result.chapter_title || '-';
+    }
+
+    function subchapterTitle(result) {
+        const subchapter = subchaptersById.get(String(result.subchapter_id));
+        return subchapter?.display_title || result.subchapter_title || '-';
+    }
 
     // Tiap penilaian menampilkan nilai terbaik; attempt lama tetap tersimpan.
     function bestResults(list) {
@@ -55,7 +72,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function subchapters() {
         const chapter = chapters.find(item => String(item.id) === chapterSelect.value);
         subSelect.replaceChildren(new Option('Semua Subbab', 'all'));
-        (chapter?.subchapters || []).forEach(s => subSelect.add(new Option(s.title, String(s.id))));
+        (chapter?.subchapters || []).forEach(s => {
+            subSelect.add(new Option(s.display_title || s.title, String(s.id)));
+        });
     }
     function td(value, className = '') {
         const cell = document.createElement('td');
@@ -180,8 +199,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 ['Tanggal', result.date || 'Tidak tercatat']
             ]
             : [
-                ['Bab', result.chapter_title],
-                ['Subbab', result.subchapter_title || '-'],
+                ['Bab', chapterTitle(result)],
+                ['Subbab', subchapterTitle(result)],
                 ['Jenis Penilaian', typeText],
                 ['Nilai Akhir', scoreText],
                 ['Status', result.status],
@@ -266,7 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
             tr.appendChild(td(
                 item.type === 'evaluasi'
                     ? `Evaluasi Akhir · ${item.teacher_name || 'Guru'}`
-                    : (item.subchapter_title || item.chapter_title),
+                    : (item.subchapter_id ? subchapterTitle(item) : chapterTitle(item)),
                 'pr-material'
             ));
             tr.appendChild(td(

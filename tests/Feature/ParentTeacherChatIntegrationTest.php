@@ -227,8 +227,9 @@ class ParentTeacherChatIntegrationTest extends TestCase
         $presenceCache->forget('chat-presence:user:' . $teacher->id);
         $presenceCache->forget('chat-presence:throttle:' . $teacher->id);
 
+        $this->postJson('/guru/parent-contacts/activity')->assertUnauthorized();
         $this->actingAs($teacher)
-            ->postJson('/chat/presence/activity')
+            ->postJson('/guru/parent-contacts/activity')
             ->assertOk()
             ->assertJsonPath('recorded', true);
 
@@ -266,7 +267,14 @@ class ParentTeacherChatIntegrationTest extends TestCase
             ->assertJsonPath('is_online', true);
 
         $student = $this->createStudent('chat-no-presence-access', 'VII A', '7777777777');
+        $otherSchoolTeacher = $this->createUser('guru', 'chat-other-school-presence', [
+            'sekolah' => 'Sekolah Lain',
+        ]);
+        $this->actingAs($otherSchoolTeacher)
+            ->postJson('/guru/parent-contacts/activity')
+            ->assertForbidden();
         $this->actingAs($student)->postJson('/chat/presence/activity')->assertForbidden();
+        $this->postJson('/guru/parent-contacts/activity')->assertForbidden();
     }
 
     public function test_chat_unread_counts_are_per_thread_and_opening_the_thread_marks_incoming_messages_read(): void

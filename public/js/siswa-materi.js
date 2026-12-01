@@ -71,6 +71,12 @@
             ? node.tagName.toLowerCase()
             : 'span';
         const result = document.createElement(tag);
+        if (tag === 'ol') {
+            const start = Number(node.getAttribute('start'));
+            if (Number.isSafeInteger(start) && start > 1 && start <= 10000) {
+                result.setAttribute('start', String(start));
+            }
+        }
         // Tidak menyalin class, style, src,
         // href, onerror, onclick, dan atribut lain.
         for (const child of node.childNodes) {
@@ -219,6 +225,14 @@
         }
         parent.replaceChildren(output);
     }
+    function collapseRepeatedBlankParagraphs(parent) {
+        // Hanya untuk tampilan; isi editor dan data tersimpan tetap utuh.
+        for (const node of [...parent.querySelectorAll('p, div')].reverse()) {
+            if (!node.textContent.trim() && !node.querySelector('img, video, iframe, audio, svg, table, ul, ol')) {
+                node.remove();
+            }
+        }
+    }
     function renderMaterialContent(container, value, applyActivityCards = true) {
         if (!container) return;
         container.replaceChildren();
@@ -239,6 +253,7 @@
                 const safe = safeMaterialNode(node);
                 if (safe) container.appendChild(safe);
             }
+            collapseRepeatedBlankParagraphs(container);
             if (applyActivityCards) wrapLearningActivities(container);
             return;
         }
@@ -261,6 +276,7 @@
                 });
                 container.appendChild(p);
             });
+        collapseRepeatedBlankParagraphs(container);
         if (applyActivityCards) wrapLearningActivities(container);
     }
     // ======================================================

@@ -15,30 +15,31 @@
 
     <link rel="stylesheet" href="{{ asset('css/guru.css') }}?v=10">
 
-    <link rel="stylesheet" href="{{ asset('css/guru-materi.css') }}?v=28">
-    <script src="{{ asset('js/guru-materi.js') }}?v=21" defer></script>
+    <script src="{{ asset('js/saluang-user-messages.js') }}?v=20261125r1" defer></script>
+    <link rel="stylesheet" href="{{ asset('css/guru-materi.css') }}?v=20261126r1">
+    <script src="{{ asset('js/guru-materi.js') }}?v=20261126r1" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-kuis.css') }}?v=20261111b">
     <script src="{{ asset('js/guru-matching-preview.js') }}?v=20261111b" defer></script>
-    <script src="{{ asset('js/guru-kuis.js') }}?v=20261120r1" defer></script>
+    <script src="{{ asset('js/guru-kuis.js') }}?v=20261126r1" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-evaluasi.css') }}?v=20261115r3">
-    <script src="{{ asset('js/guru-evaluasi.js') }}?v=9" defer></script>
+    <script src="{{ asset('js/guru-evaluasi.js') }}?v={{ filemtime(public_path('js/guru-evaluasi.js')) }}" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-forum.css') }}?v=7">
-    <script src="{{ asset('js/guru-forum.js') }}?v=4" defer></script>
+    <script src="{{ asset('js/guru-forum.js') }}?v=5" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-nilai.css') }}?v=4">
-    <script src="{{ asset('js/guru-nilai.js') }}?v=7" defer></script>
+    <script src="{{ asset('js/guru-nilai.js') }}?v=8" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-siswa.css') }}?v=5">
-    <script src="{{ asset('js/guru-siswa.js') }}?v=6" defer></script>
+    <script src="{{ asset('js/guru-siswa.js') }}?v=7" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-orang-tua.css') }}?v=6">
-    <script src="{{ asset('js/guru-orang-tua.js') }}?v=6" defer></script>
+    <script src="{{ asset('js/guru-orang-tua.js') }}?v=8" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/guru-profil.css') }}?v=6">
-    <script src="{{ asset('js/guru-profil.js') }}?v=7" defer></script>
+    <script src="{{ asset('js/guru-profil.js') }}?v=8" defer></script>
 
     <link rel="stylesheet" href="{{ asset('css/saluang-selects.css') }}?v=3">
     <script src="{{ asset('js/guru-logout.js') }}?v=1" defer></script>
@@ -132,8 +133,7 @@
             @endauth
         </div>
     </aside>
-    <button type="button" class="gd-sidebar-backdrop" id="guruSidebarBackdrop"
-        aria-label="Tutup menu"></button>
+    <button type="button" class="gd-sidebar-backdrop" id="guruSidebarBackdrop" aria-label="Tutup menu"></button>
 
     {{-- =====================================================
          02. KONTEN UTAMA
@@ -195,8 +195,7 @@
                         <span class="gd-avatar" id="gdTopbarAvatar"
                             data-initial="{{ mb_strtoupper(mb_substr(auth()->user()?->name ?? 'G', 0, 1)) }}">
                             @if (auth()->user()?->profile_photo_url)
-                                <img src="{{ auth()->user()->profile_photo_url }}"
-                                    alt="Foto profil Guru"
+                                <img src="{{ auth()->user()->profile_photo_url }}" alt="Foto profil Guru"
                                     onerror="this.remove(); this.parentElement.textContent=this.parentElement.dataset.initial">
                             @else
                                 {{ mb_strtoupper(mb_substr(auth()->user()?->name ?? 'G', 0, 1)) }}
@@ -209,7 +208,8 @@
                             <strong>
                                 {{ auth()->user()?->name ?? 'Guru SALUANG' }}
                             </strong>
-                            <small id="gdTopbarRole">{{ $mataPelajaranGuru !== '' ? 'Guru ' . $mataPelajaranGuru : 'Guru' }}</small>
+                            <small
+                                id="gdTopbarRole">{{ $mataPelajaranGuru !== '' ? 'Guru ' . $mataPelajaranGuru : 'Guru' }}</small>
                         </span>
                         <i class="bi bi-chevron-down"></i>
                     </button>
@@ -266,19 +266,34 @@
                     $evaluationModel = new \App\Models\EvaluationQuestion();
                     $quizTable = $quizModel->getTable();
                     $evaluationTable = $evaluationModel->getTable();
-                    $chapterIds = \App\Models\Chapter::query()->where('user_id', $guruId)->select('id');
+                    $sharedIpaTeacherIds = app(\App\Services\SchoolAccessService::class)->ipaTeacherIdsInSameSchool(
+                        auth()->user(),
+                    );
+                    $bankTeacherId = \Illuminate\Support\Facades\Schema::hasTable($evaluationTable)
+                        ? app(\App\Services\EvaluationBankSelectionService::class)->resolveManagementTeacherId(
+                            auth()->user(),
+                        )
+                        : null;
+                    $chapterIds = \App\Models\Chapter::query()->whereIn('user_id', $sharedIpaTeacherIds)->select('id');
                     $quizCount = \Illuminate\Support\Facades\Schema::hasTable($quizTable)
                         ? \App\Models\QuizQuestion::query()
-                            ->whereHas('subchapter', fn($query) => $query->whereIn('chapter_id', $chapterIds))
+                            ->whereHas(
+                                'subchapter',
+                                fn($query) => $query->whereIn('chapter_id', $chapterIds)->where('is_published', true),
+                            )
                             ->count()
                         : 0;
                     $evaluationCount = \Illuminate\Support\Facades\Schema::hasTable($evaluationTable)
-                        ? \App\Models\EvaluationQuestion::query()->where('user_id', $guruId)->count()
+                        ? ($bankTeacherId
+                            ? \App\Models\EvaluationQuestion::query()->where('user_id', $bankTeacherId)->count()
+                            : 0)
                         : 0;
                     $materialCount = \Illuminate\Support\Facades\Schema::hasTable('chapters')
-                        ? \App\Models\Chapter::query()->where('user_id', $guruId)->count()
+                        ? \App\Models\Chapter::query()->whereIn('user_id', $sharedIpaTeacherIds)->count()
                         : 0;
-                    $registeredStudentCount = \App\Models\User::query()->where('role', 'siswa')->count();
+                    $registeredStudentCount = app(\App\Services\TeacherStudentAccessService::class)
+                        ->studentsForTeacher(auth()->user())
+                        ->count();
                 @endphp
                 <div class="gd-stats">
                     <button type="button" class="gd-card gd-stat gd-stat-link" data-guru-page="materi"
@@ -363,7 +378,7 @@
          07. JAVASCRIPT DASHBOARD GURU
          ===================================================== --}}
     <script src="{{ asset('js/guru-dashboard.js') }}?v=3"></script>
-    <script src="{{ asset('js/website-notifications.js') }}?v=3" defer></script>
+    <script src="{{ asset('js/website-notifications.js') }}?v=4" defer></script>
 
     {{-- Modal konfirmasi Keluar Guru (berlaku untuk sidebar dan dropdown profil) --}}
     <div id="gdLogoutModal" class="gd-logout-modal" hidden>

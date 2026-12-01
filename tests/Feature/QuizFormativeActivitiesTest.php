@@ -11,8 +11,10 @@ use App\Models\StudentSubchapterProgress;
 use App\Models\Subchapter;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class QuizFormativeActivitiesTest extends TestCase
@@ -23,6 +25,7 @@ class QuizFormativeActivitiesTest extends TestCase
     {
         $teacher = $this->createUser('guru', 'guru-quiz-chapter-list');
         $otherTeacher = $this->createUser('guru', 'other-guru-quiz-chapter-list');
+        $otherTeacher->update(['sekolah' => 'Sekolah Lain']);
         $chapterWithoutSubchapters = Chapter::create([
             'user_id' => $teacher->id,
             'nomor_bab' => 8,
@@ -60,6 +63,278 @@ class QuizFormativeActivitiesTest extends TestCase
             ->assertOk()
             ->assertJsonPath('chapters.0.subchapters.0.id', $subchapter->id)
             ->assertJsonPath('chapters.0.subchapters.0.judul', 'Subbab Baru');
+    }
+
+    public function test_approved_same_school_ipa_teachers_can_manage_all_shared_quizzes(): void
+    {
+        $owner = $this->createUser('guru', 'ibu-ayu-shared-quiz');
+        $contributor = $this->createUser('guru', 'fatimah-shared-quiz');
+        $newTeacher = $this->createUser('guru', 'new-teacher-shared-quiz');
+        $otherSchoolTeacher = $this->createUser('guru', 'other-school-shared-quiz');
+        $pendingTeacher = $this->createUser('guru', 'pending-shared-quiz');
+        $owner->update(['sekolah' => 'SMPN 21 Banjarmasin']);
+        $contributor->update(['sekolah' => 'SMP Negeri 21 Banjarmasin']);
+        $newTeacher->update(['sekolah' => 'SMP Negeri 21 Banjarmasin']);
+        $otherSchoolTeacher->update(['sekolah' => 'SMP Negeri 22 Banjarmasin']);
+        $owner->update(['mata_pelajaran' => 'Ilmu Pengetahuan Alam']);
+        $contributor->update(['mata_pelajaran' => 'IPA']);
+        $newTeacher->update(['mata_pelajaran' => 'Ilmu Pengetahuan Alam']);
+        $otherSchoolTeacher->update(['mata_pelajaran' => 'IPA']);
+        $nonIpaTeacher = $this->createUser(
+            'guru',
+            'non-ipa-shared-quiz'
+        );
+        $nonIpaTeacher->update([
+            'sekolah' => 'SMP Negeri 21 Banjarmasin',
+            'mata_pelajaran' => 'Matematika',
+        ]);
+        $pendingTeacher->update([
+            'sekolah' => 'SMP Negeri 21 Banjarmasin',
+            'mata_pelajaran' => 'IPA',
+            'is_approved' => false,
+        ]);
+
+        $chapter = Chapter::create([
+            'user_id' => $owner->id,
+            'nomor_bab' => 6,
+            'judul' => 'Ekologi dan Pelestarian Lingkungan',
+            'is_published' => true,
+        ]);
+        $ownerSubchapter = Subchapter::create([
+            'chapter_id' => $chapter->id,
+            'created_by' => $owner->id,
+            'nomor_subbab' => 1,
+            'judul' => 'Subbab milik Ibu Ayu',
+            'is_published' => true,
+        ]);
+        $contributorSubchapter = Subchapter::create([
+            'chapter_id' => $chapter->id,
+            'created_by' => $contributor->id,
+            'nomor_subbab' => 2,
+            'judul' => 'Kontribusi Fatimah',
+            'is_published' => false,
+        ]);
+        $emptySubchapter = Subchapter::create([
+            'chapter_id' => $chapter->id,
+            'created_by' => $owner->id,
+            'nomor_subbab' => 3,
+            'judul' => 'Subbab tanpa kuis',
+            'is_published' => true,
+        ]);
+        $futureChapter = Chapter::create([
+            'user_id' => $owner->id,
+            'nomor_bab' => 7,
+            'judul' => 'Bab baru tanpa Subbab',
+            'is_published' => true,
+        ]);
+        $ownerQuestion = $this->createQuestion(
+            $ownerSubchapter,
+            1,
+            'multiple_choice'
+        );
+        $this->createQuestion(
+            $ownerSubchapter,
+            2,
+            'multiple_choice',
+            ['is_published' => false]
+        );
+        $contributorQuestion = $this->createQuestion(
+            $contributorSubchapter,
+            1,
+            'multiple_choice'
+        );
+
+        $this->actingAs($contributor)
+            ->getJson('/guru/quiz/chapters')
+            ->assertOk()
+            ->assertJsonCount(2, 'chapters')
+            ->assertJsonPath('chapters.0.id', $chapter->id)
+            ->assertJsonCount(3, 'chapters.0.subchapters')
+            ->assertJsonPath(
+                'chapters.0.subchapters.0.id',
+                $ownerSubchapter->id
+            )
+            ->assertJsonPath(
+                'chapters.0.subchapters.1.id',
+                $contributorSubchapter->id
+            )
+            ->assertJsonPath(
+                'chapters.0.subchapters.2.id',
+                $emptySubchapter->id
+            )
+            ->assertJsonPath('chapters.1.id', $futureChapter->id)
+            ->assertJsonCount(0, 'chapters.1.subchapters');
+
+        $this->actingAs($newTeacher)
+            ->getJson('/guru/quiz/chapters')
+            ->assertOk()
+            ->assertJsonCount(2, 'chapters')
+            ->assertJsonPath('chapters.0.id', $chapter->id)
+            ->assertJsonCount(3, 'chapters.0.subchapters')
+            ->assertJsonPath(
+                'chapters.0.subchapters.0.id',
+                $ownerSubchapter->id
+            )
+            ->assertJsonPath(
+                'chapters.0.subchapters.1.id',
+                $contributorSubchapter->id
+            )
+            ->assertJsonPath(
+                'chapters.0.subchapters.2.id',
+                $emptySubchapter->id
+            )
+            ->assertJsonPath('chapters.1.id', $futureChapter->id)
+            ->assertJsonCount(0, 'chapters.1.subchapters');
+
+        $this->getJson(
+            "/guru/subchapters/{$ownerSubchapter->id}/questions"
+        )
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(2, 'questions')
+            ->assertJsonPath('questions.0.id', $ownerQuestion->id);
+        $this->getJson(
+            "/guru/subchapters/{$emptySubchapter->id}/questions"
+        )
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonCount(0, 'questions');
+        $this->getJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions"
+        )
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonPath('questions.0.id', $contributorQuestion->id);
+
+        $this->actingAs($contributor);
+        $updatedQuestion = [
+            'nomor_soal' => 1,
+            'activity_type' => 'multiple_choice',
+            'pertanyaan' => 'Pertanyaan kontribusi diperbarui',
+            'pilihan_a' => 'A',
+            'pilihan_b' => 'B',
+            'pilihan_c' => 'C',
+            'pilihan_d' => 'D',
+            'kunci_jawaban' => 'A',
+            'is_published' => false,
+        ];
+        $this->putJson(
+            "/guru/subchapters/{$ownerSubchapter->id}/questions/{$ownerQuestion->id}",
+            $updatedQuestion
+        )
+            ->assertOk()
+            ->assertJsonPath('question.created_by', $owner->id);
+
+        $this->getJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions"
+        )
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonPath('questions.0.id', $contributorQuestion->id);
+        $this->putJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions/{$contributorQuestion->id}",
+            $updatedQuestion
+        )
+            ->assertOk()
+            ->assertJsonPath(
+                'question.pertanyaan',
+                'Pertanyaan kontribusi diperbarui'
+            )
+            ->assertJsonPath('question.created_by', $contributor->id);
+
+        $newSharedQuestion = $this->postJson(
+            "/guru/subchapters/{$emptySubchapter->id}/questions",
+            [
+                'nomor_soal' => 1,
+                'activity_type' => 'multiple_choice',
+                'pertanyaan' => 'Soal kolaborasi pada subbab kosong',
+                'pilihan_a' => 'A',
+                'pilihan_b' => 'B',
+                'pilihan_c' => 'C',
+                'pilihan_d' => 'D',
+                'kunci_jawaban' => 'A',
+                'is_published' => false,
+            ]
+        )
+            ->assertCreated()
+            ->assertJsonPath('question.created_by', $contributor->id)
+            ->json('question.id');
+        $this->deleteJson(
+            "/guru/subchapters/{$emptySubchapter->id}/questions/{$newSharedQuestion}"
+        )
+            ->assertOk()
+            ->assertJsonPath('action', 'deleted');
+
+        $newQuestion = $this->postJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions",
+            [
+                'nomor_soal' => 2,
+                'activity_type' => 'multiple_choice',
+                'pertanyaan' => 'Soal baru Fatimah',
+                'pilihan_a' => 'A',
+                'pilihan_b' => 'B',
+                'pilihan_c' => 'C',
+                'pilihan_d' => 'D',
+                'kunci_jawaban' => 'A',
+                'is_published' => false,
+            ]
+        )
+            ->assertCreated()
+            ->json('question.id');
+        $this->deleteJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions/{$newQuestion}"
+        )
+            ->assertOk()
+            ->assertJsonPath('action', 'deleted');
+
+        $this->actingAs($otherSchoolTeacher)
+            ->getJson(
+                "/guru/subchapters/{$contributorSubchapter->id}/questions"
+            )
+            ->assertNotFound();
+        $this->deleteJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions/{$contributorQuestion->id}"
+        )->assertNotFound();
+        $this->assertDatabaseHas('quiz_questions', [
+            'id' => $contributorQuestion->id,
+        ]);
+
+        $this->actingAs($owner)
+            ->getJson(
+                "/guru/subchapters/{$contributorSubchapter->id}/questions"
+            )
+            ->assertOk()
+            ->assertJsonPath('can_manage', true)
+            ->assertJsonPath('questions.0.id', $contributorQuestion->id);
+        $this->deleteJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions/{$contributorQuestion->id}"
+        )
+            ->assertOk()
+            ->assertJsonPath('action', 'deleted');
+        $this->assertDatabaseHas('quiz_questions', [
+            'id' => $ownerQuestion->id,
+            'created_by' => $owner->id,
+        ]);
+        $this->assertDatabaseMissing('quiz_questions', [
+            'id' => $contributorQuestion->id,
+        ]);
+
+        $this->actingAs($nonIpaTeacher)
+            ->getJson('/guru/quiz/chapters')
+            ->assertForbidden();
+        $this->getJson(
+            "/guru/subchapters/{$contributorSubchapter->id}/questions"
+        )->assertForbidden();
+        $this->actingAs($pendingTeacher)
+            ->getJson('/guru/quiz/chapters')
+            ->assertForbidden();
+        $this->getJson(
+            "/guru/subchapters/{$ownerSubchapter->id}/questions"
+        )->assertForbidden();
+        $this->actingAs($otherSchoolTeacher)
+            ->getJson('/guru/quiz/chapters')
+            ->assertOk()
+            ->assertJsonCount(0, 'chapters');
     }
 
     public function test_published_questions_still_load_when_attempt_schema_is_pending(): void
@@ -163,13 +438,40 @@ class QuizFormativeActivitiesTest extends TestCase
             'pilihan_c' => 'Gurun es',
             'pilihan_d' => 'Langit',
             'kunci_jawaban' => 'A',
+            'pembahasan' => 'Ikan saluang hidup di sungai.',
             'is_published' => true,
         ])->assertCreated()
             ->assertJsonPath('question.activity_type', 'multiple_choice');
+        $this->assertSame(
+            'Ikan saluang hidup di sungai.',
+            $legacyQuiz->json('question.pembahasan')
+        );
+        $this->putJson("{$baseUrl}/{$legacyQuiz->json('question.id')}", [
+            'nomor_soal' => 1,
+            'activity_type' => 'multiple_choice',
+            'pertanyaan' => 'Apa habitat ikan saluang?',
+            'pilihan_a' => 'Sungai',
+            'pilihan_b' => 'Padang pasir',
+            'pilihan_c' => 'Gurun es',
+            'pilihan_d' => 'Langit',
+            'kunci_jawaban' => 'A',
+            'pembahasan' => 'Penjelasan pilihan ganda yang diperbarui.',
+        ])->assertOk()
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Penjelasan pilihan ganda yang diperbarui.'
+            );
+        $this->getJson("{$baseUrl}/{$legacyQuiz->json('question.id')}")
+            ->assertOk()
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Penjelasan pilihan ganda yang diperbarui.'
+            );
         $this->assertDatabaseHas('quiz_questions', [
             'id' => $legacyQuiz->json('question.id'),
             'activity_type' => 'multiple_choice',
             'pertanyaan' => 'Apa habitat ikan saluang?',
+            'pembahasan' => 'Penjelasan pilihan ganda yang diperbarui.',
         ]);
         $student = $this->createUser('siswa', 'siswa-activity-history');
         StudentQuizAnswer::create([
@@ -195,6 +497,7 @@ class QuizFormativeActivitiesTest extends TestCase
             'activity_type' => 'drag_drop',
             'pertanyaan' => 'Kelompokkan objek berikut.',
             'activity_instruction' => 'Pilih kategori yang sesuai.',
+            'pembahasan' => 'Kelompokkan berdasarkan tempat hidup.',
             'items' => [
                 ['label' => 'Ikan saluang', 'image_url' => '/images/saluang.png', 'category_index' => 0],
                 ['label' => 'Katak', 'image_url' => '', 'category_index' => 1],
@@ -206,6 +509,10 @@ class QuizFormativeActivitiesTest extends TestCase
             'is_published' => false,
         ])->assertCreated()
             ->assertJsonPath('question.activity_type', 'drag_drop')
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Kelompokkan berdasarkan tempat hidup.'
+            )
             ->assertJsonPath('question.is_published', false);
         $dragId = $drag->json('question.id');
         $this->assertDatabaseHas('quiz_questions', [
@@ -219,9 +526,18 @@ class QuizFormativeActivitiesTest extends TestCase
             'activity_type' => 'drag_drop',
             'pertanyaan' => 'Kelompokkan makhluk hidup.',
             'activity_instruction' => 'Ketuk objek, lalu ketuk kategori.',
+            'pembahasan' => 'Pembahasan drag yang diperbarui.',
             'items' => [
-                ['label' => 'Ikan saluang', 'image_url' => '', 'category_index' => 0],
-                ['label' => 'Katak', 'image_url' => '', 'category_index' => 1],
+                [
+                    'label' => 'Ikan saluang',
+                    'image_url' => '/storage/formative-activities/drag.png',
+                    'category_index' => 0,
+                ],
+                [
+                    'label' => 'Katak',
+                    'image_url' => '/storage/formative-activities/other.png',
+                    'category_index' => 1,
+                ],
             ],
             'categories' => [
                 ['label' => 'Perairan'],
@@ -230,25 +546,94 @@ class QuizFormativeActivitiesTest extends TestCase
             'is_published' => true,
         ])->assertOk()
             ->assertJsonPath('question.is_published', true)
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Pembahasan drag yang diperbarui.'
+            )
             ->assertJsonPath('question.activity_payload.assignments.item_1', 'category_1');
+        $this->assertDatabaseHas('quiz_questions', [
+            'id' => $dragId,
+            'pembahasan' => 'Pembahasan drag yang diperbarui.',
+        ]);
+        $this->getJson("{$baseUrl}/{$dragId}")
+            ->assertOk()
+            ->assertJsonPath(
+                'question.activity_payload.items.0.image_url',
+                '/storage/formative-activities/drag.png'
+            )
+            ->assertJsonPath(
+                'question.activity_payload.items.1.image_url',
+                '/storage/formative-activities/other.png'
+            )
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Pembahasan drag yang diperbarui.'
+            );
 
         $matching = $this->postJson($baseUrl, [
             'nomor_soal' => 3,
             'activity_type' => 'matching',
             'pertanyaan' => 'Hubungkan objek dengan habitatnya.',
+            'pembahasan' => 'Hubungkan setiap objek dengan habitat.',
             'left_items' => [
-                ['label' => 'Ikan saluang', 'image_url' => '', 'right_indices' => [0, 1]],
+                [
+                    'label' => 'Ikan saluang',
+                    'image_url' => '/storage/formative-activities/left.png',
+                    'right_indices' => [0, 1],
+                ],
                 ['label' => 'Katak', 'image_url' => '', 'right_indices' => [0]],
             ],
             'right_items' => [
-                ['label' => 'Sungai', 'image_url' => ''],
+                ['label' => 'Sungai', 'image_url' => '/storage/formative-activities/right.png'],
                 ['label' => 'Darat dan air', 'image_url' => ''],
             ],
             'is_published' => true,
         ])->assertCreated()
             ->assertJsonPath('question.activity_type', 'matching')
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Hubungkan setiap objek dengan habitat.'
+            )
             ->assertJsonPath('question.is_published', true)
             ->assertJsonCount(3, 'question.activity_payload.pairs');
+        $matchingId = $matching->json('question.id');
+        $this->putJson("{$baseUrl}/{$matchingId}", [
+            'nomor_soal' => 3,
+            'activity_type' => 'matching',
+            'pertanyaan' => 'Hubungkan objek dengan habitatnya.',
+            'pembahasan' => 'Pembahasan pasangan yang diperbarui.',
+            'left_items' => [
+                [
+                    'label' => 'Ikan saluang',
+                    'image_url' => '/storage/formative-activities/left.png',
+                    'right_indices' => [0, 1],
+                ],
+                ['label' => 'Katak', 'image_url' => '', 'right_indices' => [0]],
+            ],
+            'right_items' => [
+                ['label' => 'Sungai', 'image_url' => '/storage/formative-activities/right.png'],
+                ['label' => 'Darat dan air', 'image_url' => ''],
+            ],
+            'is_published' => true,
+        ])->assertOk()
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Pembahasan pasangan yang diperbarui.'
+            )
+            ->assertJsonPath(
+                'question.activity_payload.left_items.0.image_url',
+                '/storage/formative-activities/left.png'
+            )
+            ->assertJsonPath(
+                'question.activity_payload.right_items.0.image_url',
+                '/storage/formative-activities/right.png'
+            );
+        $this->getJson("{$baseUrl}/{$matchingId}")
+            ->assertOk()
+            ->assertJsonPath(
+                'question.pembahasan',
+                'Pembahasan pasangan yang diperbarui.'
+            );
         $this->assertSame(
             [
                 ['left_id' => 'left_1', 'right_id' => 'right_1'],
@@ -264,6 +649,7 @@ class QuizFormativeActivitiesTest extends TestCase
             ->assertJsonPath('questions.0.activity_type', 'drag_drop')
             ->assertJsonPath('questions.1.activity_type', 'matching');
         $otherTeacher = $this->createUser('guru', 'guru-activity-owner');
+        $otherTeacher->update(['sekolah' => 'Sekolah Lain']);
         $otherSubchapter = $this->createSubchapter($otherTeacher);
         $this->actingAs($teacher)
             ->getJson("/guru/subchapters/{$otherSubchapter->id}/questions")
@@ -282,6 +668,39 @@ class QuizFormativeActivitiesTest extends TestCase
             ],
         ])->assertUnprocessable()
             ->assertJsonValidationErrors('left_items.1.right_indices');
+    }
+
+    public function test_activity_image_upload_uses_the_material_public_disk(): void
+    {
+        Storage::fake('material_public');
+        Storage::fake('public');
+        $teacher = $this->createUser('guru', 'guru-activity-image-upload');
+        $subchapter = $this->createSubchapter($teacher);
+
+        $response = $this->actingAs($teacher)
+            ->post(
+                "/guru/subchapters/{$subchapter->id}/questions/upload-image",
+                ['image' => UploadedFile::fake()->image('objek.png', 8, 8)]
+            )
+            ->assertCreated();
+
+        $path = $response->json('path');
+        $this->assertStringStartsWith('formative-activities/', $path);
+        $this->assertSame(
+            Storage::disk('material_public')->url($path),
+            $response->json('url')
+        );
+        Storage::disk('material_public')->assertExists($path);
+        Storage::disk('public')->assertMissing($path);
+
+        $replacement = $this->post(
+            "/guru/subchapters/{$subchapter->id}/questions/upload-image",
+            ['image' => UploadedFile::fake()->image('objek.png', 8, 8)]
+        )->assertCreated();
+        $replacementPath = $replacement->json('path');
+        $this->assertNotSame($path, $replacementPath);
+        Storage::disk('material_public')->assertExists($path);
+        Storage::disk('material_public')->assertExists($replacementPath);
     }
 
     public function test_mixed_quiz_saves_activity_progress_and_scores_only_multiple_choice(): void
@@ -303,7 +722,11 @@ class QuizFormativeActivitiesTest extends TestCase
             'activity_payload' => [
                 'instruction' => 'Tempatkan setiap objek.',
                 'items' => [
-                    ['id' => 'item_1', 'label' => 'Ikan saluang', 'image_url' => null],
+                    [
+                        'id' => 'item_1',
+                        'label' => 'Ikan saluang',
+                        'image_url' => '/storage/formative-activities/drag.png',
+                    ],
                     ['id' => 'item_2', 'label' => 'Katak', 'image_url' => null],
                 ],
                 'categories' => [
@@ -315,17 +738,26 @@ class QuizFormativeActivitiesTest extends TestCase
                     'item_2' => 'category_2',
                 ],
             ],
+            'pembahasan' => 'Tempatkan objek sesuai habitatnya.',
         ]);
         $matching = $this->createQuestion($subchapter, 3, 'matching', [
             'pertanyaan' => 'Hubungkan objek dengan habitat.',
             'activity_payload' => [
                 'instruction' => 'Pilih satu pasangan untuk setiap objek.',
                 'left_items' => [
-                    ['id' => 'left_1', 'label' => 'Ikan saluang', 'image_url' => null],
+                    [
+                        'id' => 'left_1',
+                        'label' => 'Ikan saluang',
+                        'image_url' => '/storage/formative-activities/matching-left.png',
+                    ],
                     ['id' => 'left_2', 'label' => 'Katak', 'image_url' => null],
                 ],
                 'right_items' => [
-                    ['id' => 'right_1', 'label' => 'Sungai', 'image_url' => null],
+                    [
+                        'id' => 'right_1',
+                        'label' => 'Sungai',
+                        'image_url' => '/storage/formative-activities/matching-right.png',
+                    ],
                     ['id' => 'right_2', 'label' => 'Dua alam', 'image_url' => null],
                 ],
                 'pairs' => [
@@ -334,6 +766,7 @@ class QuizFormativeActivitiesTest extends TestCase
                     ['left_id' => 'left_2', 'right_id' => 'right_1'],
                 ],
             ],
+            'pembahasan' => 'Hubungkan objek dengan habitat yang tepat.',
         ]);
 
         $this->actingAs($student)
@@ -355,6 +788,20 @@ class QuizFormativeActivitiesTest extends TestCase
             ->assertJsonPath('questions.2.id', $matching->id)
             ->assertJsonPath('questions.2.activity_type', 'matching')
             ->assertJsonPath('questions.2.required_answer_count', 3)
+            ->assertJsonPath(
+                'questions.1.items.0.image_url',
+                '/storage/formative-activities/drag.png'
+            )
+            ->assertJsonPath(
+                'questions.2.left_items.0.image_url',
+                '/storage/formative-activities/matching-left.png'
+            )
+            ->assertJsonPath(
+                'questions.2.right_items.0.image_url',
+                '/storage/formative-activities/matching-right.png'
+            )
+            ->assertJsonMissingPath('questions.1.pembahasan')
+            ->assertJsonMissingPath('questions.2.pembahasan')
             ->assertJsonMissingPath('questions.1.assignments')
             ->assertJsonMissingPath('questions.2.pairs')
             ->assertJsonMissingPath('questions.1.activity_payload');
@@ -378,7 +825,8 @@ class QuizFormativeActivitiesTest extends TestCase
             'answers' => [],
         ])->assertOk()
             ->assertJsonPath('saved', true)
-            ->assertJsonPath('completed', false);
+            ->assertJsonPath('completed', false)
+            ->assertJsonMissingPath('activity_feedback');
         $this->postJson("/siswa/quiz/activities/{$drag->id}/answers", [
             'attempt_id' => $attemptId,
             'answers' => ['item_1' => 'category_1'],
@@ -390,7 +838,11 @@ class QuizFormativeActivitiesTest extends TestCase
             'answers' => ['item_1' => 'category_1', 'item_2' => 'category_2'],
         ])->assertOk()
             ->assertJsonPath('saved', true)
-            ->assertJsonPath('completed', false);
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath(
+                'activity_feedback.explanation',
+                'Tempatkan objek sesuai habitatnya.'
+            );
         $this->postJson("/siswa/quiz/questions/{$quiz->id}/check", [
             'attempt_id' => $attemptId,
             'jawaban' => 'B',
@@ -415,7 +867,8 @@ class QuizFormativeActivitiesTest extends TestCase
             ],
         ])->assertOk()
             ->assertJsonPath('saved', true)
-            ->assertJsonPath('completed', false);
+            ->assertJsonPath('completed', false)
+            ->assertJsonMissingPath('activity_feedback');
 
         $this->postJson("/siswa/quiz/activities/{$matching->id}/answers", [
             'attempt_id' => $attemptId,
@@ -485,7 +938,29 @@ class QuizFormativeActivitiesTest extends TestCase
             ->assertJsonPath('activity_feedback.student_pairs.0.is_correct', true)
             ->assertJsonPath('activity_feedback.student_pairs.1.is_correct', true)
             ->assertJsonPath('activity_feedback.student_pairs.2.is_correct', true)
+            ->assertJsonPath(
+                'activity_feedback.explanation',
+                'Hubungkan objek dengan habitat yang tepat.'
+            )
+            ->assertJsonPath(
+                'review.1.explanation',
+                'Tempatkan objek sesuai habitatnya.'
+            )
+            ->assertJsonPath(
+                'review.2.explanation',
+                'Hubungkan objek dengan habitat yang tepat.'
+            )
             ->assertJsonPath('review.2.correct_pairs.0.left', 'Ikan saluang');
+        $this->getJson("/siswa/quiz/subchapters/{$subchapter->id}/questions")
+            ->assertOk()
+            ->assertJsonPath(
+                'latest_result.review.1.explanation',
+                'Tempatkan objek sesuai habitatnya.'
+            )
+            ->assertJsonPath(
+                'latest_result.review.2.explanation',
+                'Hubungkan objek dengan habitat yang tepat.'
+            );
         $this->assertDatabaseCount('student_quiz_answers', 0);
         $this->assertDatabaseCount('student_quiz_activity_answers', 0);
         $this->assertDatabaseCount('student_quiz_attempts', 1);
@@ -1320,6 +1795,8 @@ class QuizFormativeActivitiesTest extends TestCase
     ): QuizQuestion {
         return QuizQuestion::create(array_merge([
             'subchapter_id' => $subchapter->id,
+            'created_by' => $subchapter->created_by
+                ?? $subchapter->chapter()->value('user_id'),
             'nomor_soal' => $number,
             'activity_type' => $type,
             'activity_payload' => null,
@@ -1368,6 +1845,8 @@ class QuizFormativeActivitiesTest extends TestCase
             'password' => 'secret123',
             'role' => $role,
             'email' => null,
+            'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
             'kelas' => $role === 'siswa' ? 'VII A' : null,
             'sekolah' => in_array($role, ['guru', 'siswa'], true)
                 ? 'Sekolah Uji'

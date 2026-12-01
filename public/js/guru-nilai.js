@@ -80,10 +80,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showToast(message, isError = false) {
         if (!toast) return;
-
         clearTimeout(toastTimer);
-
-        toast.textContent = message;
+        toast.textContent = window.SaluangMessages?.clean(message) || message;
         toast.hidden = false;
         toast.style.background = isError ? '#b53838' : '#075477';
 
@@ -239,7 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (version !== requestVersion) return;
 
             studentCount.textContent = 'Data gagal dimuat';
-            showEmpty(error.message);
+            showEmpty(window.SaluangMessages?.clean(error.message) || error.message);
             showToast(error.message, true);
         }
     }
@@ -625,7 +623,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     panel.dataset.loaded = 'true';
                 } catch (error) {
                     if (noteInput.isConnected) {
-                        status.textContent = error.message;
+                        status.textContent = window.SaluangMessages?.clean(error.message) || error.message;
                     }
                     showToast(error.message, true);
                 } finally {
@@ -718,7 +716,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         showToast('Draf catatan berhasil disimpan.');
                     }
                 } catch (error) {
-                    if (status.isConnected) status.textContent = error.message;
+                    if (status.isConnected) {
+                        status.textContent = window.SaluangMessages?.clean(error.message) || error.message;
+                    }
                     showToast(error.message, true);
                 } finally {
                     actionButtons.forEach(button => {
@@ -764,7 +764,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (error) {
             if (version !== detailVersion) return;
 
-            detailContent.textContent = error.message;
+            detailContent.textContent = window.SaluangMessages?.clean(error.message) || error.message;
             showToast(error.message, true);
         }
     }

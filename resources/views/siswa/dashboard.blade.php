@@ -28,7 +28,7 @@
     ====================================================== -->
     <link rel="stylesheet" href="{{ asset('css/siswa.css') }}?v=40">
     <link rel="stylesheet" href="{{ asset('css/siswa-beranda.css') }}?v=20261115r4">
-    <link rel="stylesheet" href="{{ asset('css/siswa-materi.css') }}?v=20261115r3">
+    <link rel="stylesheet" href="{{ asset('css/siswa-materi.css') }}?v=20261126r1">
     <link rel="stylesheet" href="{{ asset('css/siswa-evaluasi.css') }}?v=62">
     <link rel="stylesheet" href="{{ asset('css/siswa-forum.css') }}?v=7">
     <link rel="stylesheet" href="{{ asset('css/siswa-profil.css') }}?v=5">
@@ -253,8 +253,8 @@
                         <span class="sd-avatar" id="sdTopbarAvatar"
                             data-initial="{{ strtoupper(substr(auth()->user()?->name ?? 'S', 0, 1)) }}">
                             @if (auth()->user()?->profile_photo_url)
-                                <img src="{{ auth()->user()->profile_photo_url }}"
-                                    alt="Foto profil" class="sd-topbar-avatar-img"
+                                <img src="{{ auth()->user()->profile_photo_url }}" alt="Foto profil"
+                                    class="sd-topbar-avatar-img"
                                     onerror="this.remove(); this.parentElement.textContent=this.parentElement.dataset.initial">
                             @else
                                 {{ strtoupper(substr(auth()->user()?->name ?? 'Siswa', 0, 1)) }}
@@ -374,7 +374,7 @@
     @php
         $siswaAssets = [
             'living' => asset('images/lesson-interaksi-makhluk-hidup.png'),
-            'ecosystem' => asset('images/lesson-ekosistem-lahan-basah.png'),
+            'ecosystem' => asset('images/lesson-interaksi-makhluk-hidup.png'),
             'conservation' => asset('images/lesson-pelestarian-lingkungan.png'),
 
             'evaluation' => asset('images/progress-assets/progress-3.png'),
@@ -401,23 +401,25 @@
     {{-- =====================================================
          16. MODUL JAVASCRIPT DASHBOARD
     ====================================================== --}}
+    <script src="{{ asset('js/saluang-user-messages.js') }}?v=20261125r1" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
     <script src="{{ asset('js/siswa-beranda.js') }}?v=20261115r4" defer></script>
 
-    <script src="{{ asset('js/siswa-materi.js') }}?v=20261115r2" defer></script>
+    <script src="{{ asset('js/siswa-materi.js') }}?v=20261126r1" defer></script>
 
-    <script src="{{ asset('js/siswa.js') }}?v=20261115r3" defer></script>
+    <script src="{{ asset('js/siswa.js') }}?v={{ filemtime(public_path('js/siswa.js')) }}" defer></script>
 
-    <script src="{{ asset('js/siswa-evaluasi.js') }}?v=63" defer></script>
+    <script src="{{ asset('js/siswa-evaluasi.js') }}?v={{ filemtime(public_path('js/siswa-evaluasi.js')) }}" defer>
+    </script>
 
-    <script src="{{ asset('js/siswa-forum.js') }}?v=4" defer></script>
+    <script src="{{ asset('js/siswa-forum.js') }}?v=5" defer></script>
 
-    <script src="{{ asset('js/siswa-profil.js') }}?v=4" defer></script>
-    <script src="{{ asset('js/siswa-catatan-guru.js') }}?v=1" defer></script>
+    <script src="{{ asset('js/siswa-profil.js') }}?v=5" defer></script>
+    <script src="{{ asset('js/siswa-catatan-guru.js') }}?v=2" defer></script>
 
     <script src="{{ asset('js/siswa-logout.js') }}?v=1" defer></script>
-    <script src="{{ asset('js/website-notifications.js') }}?v=3" defer></script>
+    <script src="{{ asset('js/website-notifications.js') }}?v=4" defer></script>
 
     {{-- =====================================================
          17. MODAL KONFIRMASI LOGOUT
@@ -462,7 +464,7 @@
 
     </div>
 
-    <script src="{{ asset('js/siswa-parent-link.js') }}?v=1"></script>
+    <script src="{{ asset('js/siswa-parent-link.js') }}?v=2"></script>
 
 </body>
 

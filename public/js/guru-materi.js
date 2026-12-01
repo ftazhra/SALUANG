@@ -33,9 +33,31 @@ document.addEventListener('DOMContentLoaded', () => {
   // ========================================================
   // 01. API LARAVEL
   // ========================================================
+  function apiRequestPath(url) {
+    try {
+      return new URL(url, window.location.href).pathname;
+    } catch {
+      return String(url).split(/[?#]/, 1)[0] || '/';
+    }
+  }
+  function apiResponseLocation(url, fallback) {
+    if (!url) return fallback;
+    try {
+      const location = new URL(url, window.location.href);
+      return `${location.host}${location.pathname}`;
+    } catch {
+      return apiRequestPath(url);
+    }
+  }
   async function api(url, method = 'GET', data = null) {
+    const requestMethod = String(method).toUpperCase();
+    const requestPath = apiRequestPath(url);
+    const requestLabel = `${requestMethod} ${requestPath}`;
+    const actionFallback = requestMethod === 'GET'
+      ? 'Materi belum dapat dimuat. Silakan coba kembali.'
+      : 'Perubahan belum dapat disimpan. Silakan coba kembali.';
     const options = {
-      method,
+      method: requestMethod,
       credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
@@ -51,21 +73,96 @@ document.addEventListener('DOMContentLoaded', () => {
         options.body = JSON.stringify(data);
       }
     }
-    const response = await fetch(url, options);
+    let response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      window.console?.error('[SALUANG] Materi API tidak dapat dijangkau.', {
+        requestLabel,
+        error
+      });
+      throw new Error(
+        'Koneksi bermasalah. Periksa jaringan Anda, lalu coba kembali.'
+      );
+    }
+    const contentType = response.headers.get('Content-Type') || 'tidak tersedia';
+    const finalPath = response.url ? apiRequestPath(response.url) : requestPath;
+    const finalLocation = apiResponseLocation(response.url, requestPath);
+    const redirected = response.redirected || finalPath !== requestPath;
+    const sessionRedirect = redirected && /\/(?:login|masuk)(?:\/|$)/i.test(finalPath);
+    let body;
+    try {
+      body = await response.text();
+    } catch {
+      window.console?.error('[SALUANG] Respons materi tidak dapat dibaca.', {
+        requestLabel,
+        status: response.status
+      });
+      throw new Error(actionFallback);
+    }
     let result;
     try {
-      result = await response.json();
+      result = JSON.parse(body);
     } catch {
-      throw new Error('Server tidak mengembalikan JSON yang valid.');
+      if (response.status === 401 || response.status === 419 || sessionRedirect) {
+        throw new Error('Sesi Anda berakhir. Silakan masuk kembali.');
+      }
+      window.console?.error('[SALUANG] Respons materi bukan JSON.', {
+        requestLabel,
+        status: response.status,
+        contentType,
+        redirected,
+        finalLocation
+      });
+      throw new Error(
+        response.status === 403
+          ? 'Maaf, akun Anda belum memiliki izin untuk mengakses fitur ini.'
+          : window.SaluangMessages?.clean(`HTTP ${response.status}`, actionFallback)
+          || actionFallback
+      );
+    }
+    if (!/^application\/(?:[\w.+-]+\+)?json\b/i.test(contentType)) {
+      window.console?.error('[SALUANG] Tipe respons materi tidak sesuai.', {
+        requestLabel,
+        status: response.status,
+        contentType
+      });
+      throw new Error(actionFallback);
+    }
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      window.console?.error('[SALUANG] Bentuk respons materi tidak didukung.', {
+        requestLabel,
+        status: response.status
+      });
+      throw new Error(actionFallback);
+    }
+    if (response.status === 401 || response.status === 419) {
+      throw new Error('Sesi Anda berakhir. Silakan masuk kembali.');
     }
     if (!response.ok) {
-      const first = result.errors
-        ? Object.values(result.errors).flat()[0]
+      const first = result.errors && typeof result.errors === 'object'
+        ? Object.values(result.errors)
+          .flat()
+          .find(message => typeof message === 'string')
         : null;
+      window.console?.error('[SALUANG] Permintaan materi gagal.', {
+        requestLabel,
+        status: response.status
+      });
+      if (response.status === 403) {
+        throw new Error('Maaf, akun Anda belum memiliki izin untuk mengakses fitur ini.');
+      }
+      if (response.status === 422) {
+        throw new Error(
+          window.SaluangMessages?.clean(
+            first || result.message,
+            'Periksa kembali data yang dimasukkan.'
+          ) || 'Periksa kembali data yang dimasukkan.'
+        );
+      }
       throw new Error(
-        first ||
-        result.message ||
-        'Permintaan gagal.'
+        window.SaluangMessages?.clean(`HTTP ${response.status}`, actionFallback)
+        || actionFallback
       );
     }
     return result;
@@ -89,7 +186,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function notify(message, error = false) {
     if (!toast) return;
     clearTimeout(toastTimer);
-    toast.textContent = message;
+    toast.textContent = window.SaluangMessages?.clean(message) || message;
     toast.classList.toggle('is-error', error);
     toast.hidden = false;
     toastTimer = setTimeout(() => {
@@ -496,9 +593,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     parent.replaceChildren(output);
   }
+  function collapseRepeatedBlankParagraphs(parent) {
+    // Hanya untuk tampilan; isi editor dan data tersimpan tetap utuh.
+    for (const node of [...parent.querySelectorAll('p, div')].reverse()) {
+      if (!node.textContent.trim() && !node.querySelector('img, video, iframe, audio, svg, table, ul, ol')) {
+        node.remove();
+      }
+    }
+  }
   function learningActivitiesHTML(value) {
     const container = document.createElement('div');
     container.innerHTML = value;
+    collapseRepeatedBlankParagraphs(container);
     wrapLearningActivities(container);
     return container.innerHTML;
   }
@@ -657,8 +763,13 @@ document.addEventListener('DOMContentLoaded', () => {
     return { title: label, body: htmlToEditorText(parsed.body.innerHTML) };
   }
   function saveActivityText(block) {
-    if (!block || !block.isActivity) return;
-    const title = $('gmActivityType')?.value || 'Ayo Mengamati!';
+    if (!block || !block.isActivity) return true;
+    const title = $('gmActivityType')?.value || '';
+    if (!activityHeadings.includes(title)) {
+      $('gmActivityType')?.setAttribute('aria-invalid', 'true');
+      return false;
+    }
+    $('gmActivityType')?.removeAttribute('aria-invalid');
     const bodyInput = editor?.value ?? '';
     const body = String(bodyInput || '').replace(/\r\n?/g, '\n');
     block.activityTitle = title;
@@ -668,13 +779,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     block.content = '<p><strong>' + escapeHTML(title) + '</strong></p>'
       + editorTextToHTML(body);
+    return true;
   }
   function normalizeContentBlock(block) {
     const payload = block?.payload || {};
     const activity = block?.type === 'text' ? readActivityFromHTML(payload.content || '') : null;
     return {
       isActivity: Boolean(activity),
-      activityTitle: activity?.title || 'Ayo Mengamati!',
+      activityTitle: activity?.title || '',
       activityBody: activity?.body || '',
       clientKey: `content-block-${nextBlockKey++}`,
       id: block?.id ?? null,
@@ -688,7 +800,7 @@ document.addEventListener('DOMContentLoaded', () => {
       source: block?.media_id || block?.media?.id
         ? 'existing'
         : (payload.youtube_url ? 'youtube' : 'upload'),
-      youtubeUrl: payload.youtube_url || '',
+      youtubeUrl: payload.youtube_url || block?.media?.embed_url || (block?.media?.source === 'youtube' ? block.media.url : '') || '',
       file: null
     };
   }
@@ -699,9 +811,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function commitActiveContentBlock() {
     const block = activeContentBlock();
-    if (!block) return;
+    if (!block) return true;
     if (block.type === 'text' && block.isActivity) {
-      saveActivityText(block);
+      if (!saveActivityText(block)) return false;
     } else if (block.type === 'text') {
       syncEditor();
       block.content = contentField?.value.trim() || '';
@@ -725,11 +837,12 @@ document.addEventListener('DOMContentLoaded', () => {
           : (Number($('gmBlockExistingMedia')?.value) || Number(block.mediaId) || null);
         block.media = availableBlockMedia.find(
           media => Number(media.id) === block.mediaId
-        ) || null;
+        ) || (Number(block.media?.id) === block.mediaId ? block.media : null);
       } else {
         block.mediaId = null;
       }
     }
+    return true;
   }
   function renderContentBlocks() {
     const list = $('gmContentBlockList');
@@ -819,7 +932,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   function selectContentBlock(block) {
-    commitActiveContentBlock();
+    if (!commitActiveContentBlock()) {
+      notify('Pilih jenis aktivitas sebelum melanjutkan.', true);
+      return false;
+    }
     activeBlockKey = block?.clientKey || null;
     const calloutEditor = $('gmCalloutEditor');
     const mediaEditor = $('gmBlockMediaEditor');
@@ -832,7 +948,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (mediaEditor) mediaEditor.hidden = true;
       // Aktivitas menggunakan editor kaya teks tunggal; panel aktivitas hanya berisi jenis.
       if (activityEditor) activityEditor.hidden = false;
-      $('gmActivityType').value = block.activityTitle || 'Ayo Mengamati!';
+      $('gmActivityType').value = block.activityTitle || '';
       const activityBody = block.activityBody || '';
       loadEditor(activityBody, true);
       if ($('gmActivityContent')) $('gmActivityContent').value = activityBody;
@@ -861,6 +977,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (mediaEditor) mediaEditor.hidden = true;
     }
     renderContentBlocks();
+    return true;
   }
 
   let blockPreviewObjectUrl = null;
@@ -886,7 +1003,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (block.file) {
       blockPreviewObjectUrl = URL.createObjectURL(block.file);
       url = blockPreviewObjectUrl;
-    } else if (block.source === 'youtube' && block.youtubeUrl) {
+    } else if (block.source === 'youtube') {
       youtube = youtubeEmbedUrl(block.youtubeUrl);
     } else {
       const media = block.media
@@ -905,10 +1022,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       url = safePreviewUrl(rawUrl);
 
-      if (block.type === 'video' && !url) {
-        youtube = youtubeEmbedUrl(
-          block.youtubeUrl || media.youtube_url || ''
-        );
+      if (block.type === 'video') {
+        youtube = youtubeEmbedUrl(media.embed_url || media.youtube_url || rawUrl || block.youtubeUrl)
+          || (/^[A-Za-z0-9_-]{11}$/.test(media.youtube_video_id || '')
+            ? 'https://www.youtube-nocookie.com/embed/' + media.youtube_video_id : '');
       }
     }
 
@@ -923,7 +1040,9 @@ document.addEventListener('DOMContentLoaded', () => {
       element.src = youtube;
       element.title = block.title || 'Pratinjau video YouTube';
       element.allowFullscreen = true;
-      element.loading = 'lazy';
+      element.loading = 'eager';
+      element.referrerPolicy = 'strict-origin-when-cross-origin';
+      element.allow = 'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture';
     } else if (block.type === 'video' && url) {
       element = document.createElement('video');
       element.src = url;
@@ -1059,7 +1178,10 @@ document.addEventListener('DOMContentLoaded', () => {
     renderContentBlocks();
   });
   $('gmAddContentBlock')?.addEventListener('click', () => {
-    commitActiveContentBlock();
+    if (!commitActiveContentBlock()) {
+      notify('Pilih jenis aktivitas sebelum melanjutkan.', true);
+      return;
+    }
     subchapterFormDirty = true;
     const selectedType = $('gmContentBlockType').value;
     const isActivity = selectedType === 'activity';
@@ -1085,7 +1207,7 @@ document.addEventListener('DOMContentLoaded', () => {
         id: null,
         type,
         isActivity,
-        activityTitle: 'Ayo Mengamati!',
+        activityTitle: '',
         activityBody: '',
         content: '',
         title: type === 'callout' ? 'Kesimpulan' : '',
@@ -1145,6 +1267,7 @@ document.addEventListener('DOMContentLoaded', () => {
       block.caption = block.media?.caption || '';
       $('gmBlockMediaTitle').value = block.title;
       $('gmBlockMediaCaption').value = block.caption;
+      renderBlockMediaPreview(block);
       renderContentBlocks();
     });
     $('gmBlockMediaFile')?.addEventListener('change', event => {
@@ -1272,15 +1395,21 @@ document.addEventListener('DOMContentLoaded', () => {
     chapterList.textContent = 'Memuat daftar Bab...';
     try {
       const result = await api('/guru/chapters');
-      chapters = Array.isArray(result.chapters)
-        ? result.chapters
-        : [];
+      if (!Array.isArray(result.chapters)) {
+        window.console?.error('[SALUANG] Data daftar Bab tidak sesuai format.');
+        throw new Error(
+          'Daftar Bab belum dapat dimuat. Silakan coba kembali.'
+        );
+      }
+      chapters = result.chapters;
       renderHomeMaterials();
       renderChapters();
     } catch (e) {
-      chapterList.textContent = e.message;
-      renderHomeMaterials(e.message);
-      notify(e.message, true);
+      const message = window.SaluangMessages?.clean(e.message, 'Daftar Bab belum dapat dimuat. Silakan coba kembali.')
+        || 'Daftar Bab belum dapat dimuat. Silakan coba kembali.';
+      chapterList.textContent = message;
+      renderHomeMaterials(message);
+      notify(message, true);
     }
   }
   function renderHomeMaterials(errorMessage = null) {
@@ -1345,9 +1474,9 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     chapterList.innerHTML = chapters.map(c => {
-      const ownerLabel = c.can_manage
-        ? ''
-        : `<p class="gm-chapter-meta">Materi bersama · ${escapeHTML(c.owner_name || 'Guru sekolah')}</p>`;
+      const ownerLabel = c.is_owner
+        ? 'Materi milik Anda'
+        : `Materi kolaborasi · dibuat oleh ${escapeHTML(c.owner_name || 'Guru sekolah')}`;
       const manageActions = c.can_manage
         ? `
           <button
@@ -1375,18 +1504,18 @@ document.addEventListener('DOMContentLoaded', () => {
         <span class="gm-chapter-label">
           BAB ${escapeHTML(c.nomor_bab)}
         </span>
-        ${ownerLabel}
+        <p class="gm-chapter-meta gm-chapter-attribution">${ownerLabel}</p>
         <h2>${escapeHTML(c.judul)}</h2>
         <p>
           ${escapeHTML(
-      c.deskripsi || 'Belum ada deskripsi Bab.'
-    )}
+        c.deskripsi || 'Belum ada deskripsi Bab.'
+      )}
         </p>
         <div class="gm-chapter-meta">
           ${(c.subchapters || []).length} Subbab ·
           ${c.is_published
-        ? 'Dipublikasikan'
-        : 'Draft'}
+          ? 'Dipublikasikan'
+          : 'Draft'}
         </div>
         <div class="gm-chapter-actions">
           <button
@@ -1409,16 +1538,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // ========================================================
   async function openChapter(id) {
     try {
-      const listedChapter = chapters.find(
-        chapter => Number(chapter.id) === Number(id)
-      );
-      const result = listedChapter?.can_manage === false
-        ? { chapter: listedChapter }
-        : await api(chapterUrl(id));
+      const result = await api(chapterUrl(id));
       selectedChapter = result.chapter;
-      if (selectedChapter.can_manage === undefined) {
-        selectedChapter.can_manage = true;
-      }
       $('gmDetailNumber').textContent =
         `BAB ${selectedChapter.nomor_bab}`;
       $('gmDetailTitle').textContent =
@@ -1426,15 +1547,15 @@ document.addEventListener('DOMContentLoaded', () => {
       $('gmDetailDescription').textContent =
         selectedChapter.deskripsi ||
         'Belum ada deskripsi Bab.';
-      const canManage = selectedChapter.can_manage !== false;
+      const canManage = selectedChapter.can_manage === true;
       const ownerLabel = $('gmDetailOwner');
-      ownerLabel.textContent = canManage
-        ? ''
-        : `Materi bersama dari ${selectedChapter.owner_name || 'Guru sekolah'} · hanya dapat dibaca.`;
-      ownerLabel.hidden = canManage;
+      ownerLabel.textContent = selectedChapter.is_owner
+        ? 'Materi dibuat oleh Anda.'
+        : `Materi kolaborasi · dibuat oleh ${selectedChapter.owner_name || 'Guru sekolah'}. Guru IPA di sekolah yang sama dapat mengelola materi ini.`;
+      ownerLabel.hidden = false;
       $('gmEditChapter').hidden = !canManage;
       $('gmDeleteChapter').hidden = !canManage;
-      $('gmAddSubchapter').hidden = !canManage;
+      $('gmAddSubchapter').hidden = !selectedChapter.can_contribute;
       const introductionImage = $('gmDetailIntroductionImage');
       const introductionFigure = $('gmDetailIntroductionFigure');
       const introductionCaption = $('gmDetailIntroductionCaption');
@@ -1604,9 +1725,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!items.length) {
       subchapterList.innerHTML = `
         <div class="gm-empty">
-          ${selectedChapter?.can_manage === false
-            ? 'Belum ada Subbab yang dipublikasikan.'
-            : 'Belum ada Subbab. Klik Tambah Subbab.'}
+          ${selectedChapter?.can_contribute
+          ? 'Belum ada Subbab. Klik Tambah Subbab untuk menambahkan materi.'
+          : 'Belum ada Subbab yang dipublikasikan.'}
         </div>
       `;
       return;
@@ -1622,6 +1743,9 @@ document.addEventListener('DOMContentLoaded', () => {
       state.textContent = item.is_published
         ? 'Dipublikasikan'
         : 'Draft';
+      if (item.is_owner === false && item.owner_name) {
+        state.textContent += ` · oleh ${item.owner_name}`;
+      }
       const actions = document.createElement('div');
       actions.className = 'gm-subchapter-actions';
       const buttons = [
@@ -1632,7 +1756,7 @@ document.addEventListener('DOMContentLoaded', () => {
           'gm-btn-outline'
         ]
       ];
-      if (selectedChapter.can_manage !== false) {
+      if (item.can_manage) {
         buttons.push(
           ['edit-subchapter', 'Edit', 'bi-pencil-square', 'gm-btn-outline'],
           ['delete-subchapter', 'Hapus', 'bi-trash3', 'gm-btn-danger']
@@ -1665,6 +1789,15 @@ document.addEventListener('DOMContentLoaded', () => {
         : [];
       if (blocks.length) {
         let previousWasWrappedImage = false;
+        content.classList.toggle(
+          'gm-preview-flow',
+          blocks.some(block =>
+            block.type === 'image'
+            && ['left', 'right'].includes(
+              (block.payload || {}).layout
+            )
+          )
+        );
         content.innerHTML = blocks.map(block => {
           const payload = block.payload || {};
           if (block.type === 'text') {
@@ -1971,7 +2104,11 @@ document.addEventListener('DOMContentLoaded', () => {
         'judul',
         $('gmSubchapterTitle').value.trim()
       );
-      commitActiveContentBlock();
+      if (!commitActiveContentBlock()) {
+        notify('Pilih jenis aktivitas sebelum menyimpan materi.', true);
+        $('gmActivityType')?.focus();
+        return;
+      }
       const missingUploadIndex = contentBlocks.findIndex(block =>
         (block.type === 'image' || block.type === 'video')
         && block.source === 'upload'
@@ -2049,15 +2186,23 @@ document.addEventListener('DOMContentLoaded', () => {
   // 11. HAPUS BAB DAN SUBBAB
   // ========================================================
   function askDelete(type, id) {
+    const chapter = type === 'chapter'
+      ? chapters.find(item => Number(item.id) === Number(id))
+      : selectedChapter;
+    const subchapter = type === 'subchapter'
+      ? chapter?.subchapters?.find(item => Number(item.id) === Number(id))
+      : null;
     pendingDelete = { type, id };
     $('gmDeleteTitle').textContent =
       type === 'chapter'
         ? 'Hapus Bab?'
         : 'Hapus Subbab?';
-    $('gmDeleteDescription').textContent =
-      type === 'chapter'
-        ? 'Bab dan seluruh Subbab di dalamnya akan terhapus permanen. Lanjutkan?'
-        : 'Subbab dan isi materinya akan terhapus permanen. Lanjutkan?';
+    const sharedAttribution = chapter?.is_owner === false
+      ? `Materi ini dibuat oleh ${chapter.owner_name || 'Guru lain'} dan penghapusan berlaku untuk seluruh Guru serta Siswa yang mengaksesnya. `
+      : '';
+    $('gmDeleteDescription').textContent = type === 'chapter'
+      ? `${sharedAttribution}Bab, semua Subbab, media/blok, soal kuis, serta progres, jawaban, dan percobaan kuis terkait akan terhapus permanen. Riwayat nilai tetap tersimpan, tetapi tautan Bab/Subbabnya dilepas. File media yang masih dipakai materi lain akan dipertahankan. Lanjutkan?`
+      : `${subchapter?.is_owner === false ? `Subbab ini dibuat oleh ${subchapter.owner_name || 'Guru lain'}. ` : ''}Isi, media/blok, soal kuis, serta progres, jawaban, dan percobaan kuis terkait akan terhapus permanen. Riwayat nilai tetap tersimpan, tetapi tautan Subbabnya dilepas. File media yang masih dipakai materi lain akan dipertahankan. Lanjutkan?`;
     openModal(deleteModal);
   }
   $('gmConfirmDelete')?.addEventListener(
@@ -2120,7 +2265,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('gmAddSubchapter')?.addEventListener(
     'click',
     () => {
-      if (selectedChapter?.can_manage) {
+      if (selectedChapter?.can_contribute) {
         openSubchapterForm();
       }
     }
@@ -2129,7 +2274,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'click',
     () => {
       if (selectedChapter) {
-        if (selectedChapter.can_manage !== false) {
+        if (selectedChapter.can_manage === true) {
           openChapterForm(selectedChapter);
         }
       }
@@ -2139,7 +2284,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'click',
     () => {
       if (selectedChapter) {
-        if (selectedChapter.can_manage !== false) {
+        if (selectedChapter.can_manage === true) {
           askDelete('chapter', selectedChapter.id);
         }
       }
@@ -2196,18 +2341,22 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
     if (action === 'edit-subchapter') {
-      if (selectedChapter?.can_manage === false) return;
       const item = selectedChapter
         ?.subchapters
         ?.find(
           s => Number(s.id) === id
         );
-      if (item) {
+      if (item?.can_manage) {
         openSubchapterForm(item);
       }
     }
     if (action === 'delete-subchapter') {
-      if (selectedChapter?.can_manage !== false) {
+      const item = selectedChapter
+        ?.subchapters
+        ?.find(
+          s => Number(s.id) === id
+        );
+      if (item?.can_manage) {
         askDelete('subchapter', id);
       }
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Siswa;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\EvaluationBankSelectionService;
 use App\Services\SchoolAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -16,7 +17,8 @@ use App\Services\WebsiteNotificationService;
 class EvaluationController extends Controller
 {
     public function __construct(
-        private SchoolAccessService $schoolAccess
+        private SchoolAccessService $schoolAccess,
+        private EvaluationBankSelectionService $evaluationBanks
     ) {}
 
     private function ensureSiswa(Request $request): int
@@ -45,7 +47,7 @@ class EvaluationController extends Controller
             ->where('user_id', $studentId)
             ->where('teacher_id', $teacherId)
             ->exists();
-        [$defaultTeacherId] = $this->defaultEvaluationTeacher();
+        [$defaultTeacherId] = $this->defaultEvaluationTeacher($student);
         abort_unless(
             $teacherId === $defaultTeacherId || $hasExistingAttempt,
             404
@@ -56,91 +58,67 @@ class EvaluationController extends Controller
 
     private function questions(int $teacherId)
     {
-        return DB::table('evaluation_questions')
-            ->where('user_id', $teacherId)
-            ->where('is_published', true)
-            ->whereBetween('nomor_soal', [1, 15])
-            ->orderBy('nomor_soal')
-            ->get();
+        return $this->evaluationBanks->questions($teacherId);
     }
 
-    private function defaultEvaluationTeacher(): array
+    private function defaultEvaluationTeacher(User $student): array
     {
-        $configuredTeacherId = config('app.evaluation_default_teacher_id');
-        if ($configuredTeacherId !== null && $configuredTeacherId !== '') {
-            $teacher = User::query()
-                ->where('role', 'guru')
-                ->find((int) $configuredTeacherId);
+        $selection = $this->evaluationBanks->resolveActiveTeacher($student);
 
-            return [
-                $teacher?->id ? (int) $teacher->id : null,
-                $teacher ? null : 'Evaluasi Akhir belum tersedia.',
-            ];
-        }
-
-        $publishedTeacherIds = User::query()
-            ->where('role', 'guru')
-            ->whereIn('id', DB::table('evaluation_questions')
-                ->where('is_published', true)
-                ->distinct()
-                ->pluck('user_id'))
-            ->orderBy('id')
-            ->pluck('id')
-            ->map(fn($id) => (int) $id)
-            ->values();
-
-        if ($publishedTeacherIds->count() === 1) {
-            return [$publishedTeacherIds->first(), null];
-        }
-
-        return [
-            null,
-            $publishedTeacherIds->isEmpty()
-                ? 'Evaluasi Akhir belum tersedia.'
-                : 'Bank Evaluasi bersama belum ditetapkan.',
-        ];
+        return [$selection['teacher_id'], $selection['message']];
     }
 
     private function isReady($questions): bool
     {
-        if (
-            $questions->count() !== 15
-            || $questions->pluck('nomor_soal')->map(fn($n) => (int) $n)->all() !== range(1, 15)
-        ) {
-            return false;
+        return $this->evaluationBanks->isReady($questions);
+    }
+
+    // Gunakan seluruh materi terpublikasi yang dapat diakses siswa.
+    // Periksa setiap siswa secara mandiri, bukan nilai rata-rata kelas.
+    private function learningPrerequisite(User $student): array
+    {
+        if (!Schema::hasTable('student_quiz_attempts') || !Schema::hasTable('student_subchapter_progress')) {
+            return ['ready' => false, 'message' => 'Data progres belajar belum tersedia. Hubungi administrator.'];
         }
-
-        foreach ($questions as $question) {
-            $content = is_array($question->konten_soal)
-                ? $question->konten_soal
-                : (json_decode((string) $question->konten_soal, true) ?: []);
-            $key = is_array($question->kunci_jawaban)
-                ? $question->kunci_jawaban
-                : (json_decode((string) $question->kunci_jawaban, true) ?: []);
-
-            if ($question->tipe_soal !== 'pilihan_ganda') {
-                return false;
-            }
-            if (
-                !is_string($question->pertanyaan)
-                || trim($question->pertanyaan) === ''
-            ) {
-                return false;
-            }
-            foreach (['a', 'b', 'c', 'd'] as $letter) {
-                if (
-                    !is_string($content['pilihan_' . $letter] ?? null)
-                    || trim($content['pilihan_' . $letter]) === ''
-                ) {
-                    return false;
-                }
-            }
-            if (!in_array($key['jawaban'] ?? null, ['A', 'B', 'C', 'D'], true)) {
-                return false;
+        $chapters = \App\Models\Chapter::query()
+            ->where('is_published', true)
+            ->whereHas('guru', function ($query) use ($student) {
+                $query->where('role', 'guru');
+                $this->schoolAccess->constrainUsersToSchool($query, $student);
+            })->with(['subchapters' => fn($query) => $query->where('is_published', true)])
+            ->get();
+        $subchapters = $chapters->flatMap(fn($chapter) => $chapter->subchapters)
+            ->unique('id')->values();
+        if ($subchapters->isEmpty()) {
+            return ['ready' => false, 'message' => 'Materi pembelajaran belum tersedia.'];
+        }
+        foreach ($subchapters as $subchapter) {
+            $questions = $subchapter->quizQuestions()->where('is_published', true)->get();
+            $materialDone = \App\Models\StudentSubchapterProgress::query()
+                ->where('user_id', $student->id)->where('subchapter_id', $subchapter->id)
+                ->where('status', 'completed')->whereNotNull('opened_at')->whereNotNull('completed_at')->exists();
+            $quizDone = $questions->isEmpty() || \App\Models\StudentQuizAttempt::query()
+                ->where('user_id', $student->id)->where('subchapter_id', $subchapter->id)
+                ->where('status', 'completed')->whereNotNull('completed_at')->get()
+                ->contains(function ($attempt) use ($questions) {
+                    $answers = $attempt->answers ?? [];
+                    $review = collect($attempt->review ?? []);
+                    return $questions->every(function ($question) use ($answers, $review) {
+                        $answer = $answers[(string) $question->id] ?? null;
+                        return is_array($answer)
+                            && ($question->activity_type === 'multiple_choice'
+                                ? in_array($answer['answer'] ?? null, ['A', 'B', 'C', 'D'], true)
+                                : !empty($answer['answers']))
+                            && $review->contains(fn($item) => is_array($item)
+                                && (int) ($item['number'] ?? 0) === (int) $question->nomor_soal
+                                && ($item['type'] ?? null) === $question->activity_type);
+                    });
+                });
+            if (!$materialDone || !$quizDone) {
+                return ['ready' => false, 'message' => 'Selesaikan seluruh materi dan kuis yang tersedia.'];
             }
         }
-
-        return true;
+        return ['ready' => true, 'message' => null];
     }
 
     private function requireReady($questions): void
@@ -260,7 +238,17 @@ class EvaluationController extends Controller
     {
         // TIMESTAMP MySQL mengikuti zona waktu sesi saat dibaca sebagai teks.
         // UNIX_TIMESTAMP menghasilkan waktu absolut yang sama untuk PHP dan browser.
-        if (DB::getDriverName() === 'mysql' && isset($attempt->id)) {
+        if (isset($attempt->id)) {
+            if (DB::getDriverName() !== 'mysql') {
+                $endsAt = DB::table('evaluation_attempts')
+                    ->where('id', $attempt->id)
+                    ->value('ends_at');
+
+                if ($endsAt !== null) {
+                    return Carbon::parse((string) $endsAt, 'UTC')->utc();
+                }
+            }
+
             $epoch = DB::table('evaluation_attempts')
                 ->where('id', $attempt->id)
                 ->value(DB::raw('UNIX_TIMESTAMP(ends_at)'));
@@ -295,7 +283,7 @@ class EvaluationController extends Controller
         $studentId = $this->ensureSiswa($request);
         $this->requireAttemptSchema();
         $student = User::query()->where('role', 'siswa')->findOrFail($studentId);
-        [$teacherId, $message] = $this->defaultEvaluationTeacher();
+        [$teacherId, $message] = $this->defaultEvaluationTeacher($student);
         if ($teacherId !== null) {
             $teacher = User::query()->where('role', 'guru')->find($teacherId);
             if (!$teacher || !$this->schoolAccess->sameSchool($student, $teacher)) {
@@ -307,6 +295,7 @@ class EvaluationController extends Controller
         }
         $attempt = $teacherId ? $this->current($studentId, $teacherId) : null;
         $questions = $teacherId ? $this->questions($teacherId) : collect();
+        $learning = $this->learningPrerequisite($student);
 
         return response()->json([
             'default_teacher_id' => $teacherId,
@@ -316,8 +305,9 @@ class EvaluationController extends Controller
                 : false,
             'ready' => $teacherId && $attempt && $this->status($attempt) === 'active'
                 ? true
-                : $this->isReady($questions),
-            'message' => $message,
+                : ($this->isReady($questions) && $learning['ready']),
+            'message' => $message ?? $learning['message'],
+            'learning_ready' => $learning['ready'],
         ]);
     }
 
@@ -347,14 +337,17 @@ class EvaluationController extends Controller
             $attempt = $passing;
             $status = 'completed';
         }
+        $learning = $this->learningPrerequisite($request->user());
         return response()->json([
             'teacher' => ['id' => $owner->id, 'name' => $owner->name],
             'server_now' => Carbon::now('UTC')->toIso8601String(),
             'status' => $status,
             'passed' => (bool) $passing,
-            'can_retry' => !$passing,
+            'can_retry' => !$passing && $learning['ready'] && $this->isReady($questions),
             'kkm' => self::KKM,
-            'ready' => $status === 'active' || $this->isReady($questions),
+            'ready' => $status === 'active' || ($this->isReady($questions) && $learning['ready']),
+            'learning_ready' => $learning['ready'],
+            'message' => $learning['message'] ?? ($this->isReady($questions) ? null : 'Bank Evaluasi Akhir belum memuat 15 soal pilihan ganda yang lengkap dan terpublikasi. Hubungi Guru.'),
             'questions' => $status === 'active' ? $this->publicQuestions($questions) : [],
             'attempt' => $attempt ? [
                 'id' => $attempt->id,
@@ -374,8 +367,9 @@ class EvaluationController extends Controller
     ): JsonResponse {
         $id = $this->ensureSiswa($request);
         $this->requireAttemptSchema();
+        $student = User::query()->where('role', 'siswa')->findOrFail($id);
         $this->evaluationTeacher($id, $teacher);
-        [$defaultTeacherId] = $this->defaultEvaluationTeacher();
+        [$defaultTeacherId] = $this->defaultEvaluationTeacher($student);
         $existingAttempt = $this->current($id, $teacher);
         abort_unless(
             $teacher === $defaultTeacherId
@@ -418,6 +412,10 @@ class EvaluationController extends Controller
 
             $questions = $this->questions($teacher);
             $this->requireReady($questions);
+            $learning = $this->learningPrerequisite(User::query()->findOrFail($id));
+            if (!$learning['ready']) {
+                throw ValidationException::withMessages(['evaluasi' => $learning['message']]);
+            }
 
             $now = Carbon::now('UTC');
             $attemptId = DB::table('evaluation_attempts')->insertGetId([
@@ -426,7 +424,9 @@ class EvaluationController extends Controller
                 'answers' => json_encode(new \stdClass()),
                 'question_snapshot' => json_encode($this->normalizeSnapshot($questions)),
                 // Hitung tenggat di sesi MySQL yang sama agar TIMESTAMP tidak bergeser zona waktu.
-                'ends_at' => DB::raw('DATE_ADD(CURRENT_TIMESTAMP(), INTERVAL 45 MINUTE)'),
+                'ends_at' => DB::getDriverName() === 'mysql'
+                    ? DB::raw('DATE_ADD(CURRENT_TIMESTAMP(), INTERVAL 45 MINUTE)')
+                    : $now->copy()->addMinutes(45),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);

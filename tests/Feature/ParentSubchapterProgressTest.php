@@ -22,11 +22,11 @@ class ParentSubchapterProgressTest extends TestCase
         $chapter = Chapter::create([
             'user_id' => $teacher->id,
             'nomor_bab' => 6,
-            'judul' => 'Bab VI',
+            'judul' => 'BAB VI : Ekosistem Sungai dan Jaring-Jaring Makanan',
             'is_published' => true,
         ]);
-        $materialSubchapter = $this->createSubchapter($chapter, 1, 'Materi selesai');
-        $quizSubchapter = $this->createSubchapter($chapter, 2, 'Kuis selesai');
+        $materialSubchapter = $this->createSubchapter($chapter, 1, '6.1 Mengamati Ekosistem Sungai');
+        $quizSubchapter = $this->createSubchapter($chapter, 2, 'Subbab 2: Kuis selesai');
 
         DB::table('student_guardians')->insert([
             'student_id' => $student->id,
@@ -72,6 +72,9 @@ class ParentSubchapterProgressTest extends TestCase
         $dashboard = app(ParentDashboardService::class)->dashboard($parent);
         $chapterProgress = $dashboard['chapters'][0];
 
+        $this->assertSame('Bab 6 — Ekosistem Sungai dan Jaring-Jaring Makanan', $chapterProgress['display_title']);
+        $this->assertSame('6.1 Mengamati Ekosistem Sungai', $chapterProgress['subchapters'][0]['display_title']);
+        $this->assertSame('6.2 Kuis selesai', $chapterProgress['subchapters'][1]['display_title']);
         $this->assertSame(3, $chapterProgress['finished']);
         $this->assertSame(4, $chapterProgress['total']);
         $this->assertSame(75, $chapterProgress['percentage']);

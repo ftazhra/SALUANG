@@ -395,6 +395,11 @@ body.gd-page {
     border-radius: 12px;
 }
 
+#gdHomeMaterialList {
+    display: grid;
+    gap: 16px;
+}
+
 .gd-chapter>small {
     color: #228650;
     font-weight: 700;

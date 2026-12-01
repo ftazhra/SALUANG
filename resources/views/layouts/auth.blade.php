@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/css/auth.css?v=20261115r3">
     <link rel="stylesheet" href="{{ asset('css/saluang-selects.css') }}?v=3">
 
+    <script src="{{ asset('js/saluang-user-messages.js') }}?v=20261125r1" defer></script>
     <script src="{{ asset('js/auth.js') }}?v=20261016-3" defer></script>
 </head>
 

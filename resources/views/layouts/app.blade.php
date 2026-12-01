@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="{{ asset('css/saluang.css') }}?v=20261115r3">
     <link rel="stylesheet" href="{{ asset('css/saluang-selects.css') }}?v=3">
 
+    <script src="{{ asset('js/saluang-user-messages.js') }}?v=20261125r1" defer></script>
     <script src="{{ asset('js/saluang.js') }}" defer></script>
     <script src="{{ asset('js/saluang-panduan.js') }}?v=1" defer></script>
 </head>

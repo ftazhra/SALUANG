@@ -603,6 +603,8 @@ class TeacherStudentManagementTest extends TestCase
             'email' => $username . '@example.test',
             'password' => 'secret123',
             'role' => $role,
+            'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
             'nisn' => $role === 'siswa'
                 ? str_pad((string) (abs(crc32($username)) % 10000000000), 10, '0', STR_PAD_LEFT)
                 : null,

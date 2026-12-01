@@ -213,8 +213,23 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
     }
     /* 05. MEMUAT BAB DAN SUBBAB */
+    let totalRequestVersion = 0;
+    function renderTotalQuiz(count) {
+        const target = document.getElementById('gdTotalQuizQuestions');
+        if (target && Number.isInteger(count) && count >= 0) target.textContent = String(count);
+    }
+    async function refreshTotalQuiz() {
+        const version = ++totalRequestVersion;
+        try {
+            const result = await api('/guru/quiz/chapters');
+            if (version === totalRequestVersion) renderTotalQuiz(result.total_questions);
+        } catch (error) {
+            console.warn('SALUANG: jumlah kuis belum dapat diperbarui.', error);
+        }
+    }
     async function loadChapters() {
         const version = ++chapterLoadVersion;
+        const totalVersion = ++totalRequestVersion;
         const previousChapterId = chapterSelect.value || selectedChapterId;
         const previousSubchapterId = subchapterSelect.value || selectedSubchapterId;
         chapterSelect.disabled = true;
@@ -224,6 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const result = await api('/guru/quiz/chapters');
             if (version !== chapterLoadVersion) return;
+            if (totalVersion === totalRequestVersion) renderTotalQuiz(result.total_questions);
             chapters = result.chapters || [];
             if (!chapters.length) {
                 selectedChapterId = null;
@@ -1247,6 +1263,7 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             closeModals();
             showToast(result.message || 'Soal berhasil disimpan.');
+            void refreshTotalQuiz();
             if (selectedSubchapterId === subchapterAtSubmit) {
                 await loadQuestions(result.question?.id);
             }
@@ -1913,6 +1930,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 closeModals();
                 pendingDeleteId = null;
                 showToast(result.message || 'Soal berhasil dihapus.');
+                void refreshTotalQuiz();
                 if (selectedSubchapterId === subchapterId) {
                     await loadQuestions(preferredQuestionId);
                 }
@@ -1928,6 +1946,7 @@ document.addEventListener('DOMContentLoaded', () => {
     subchapterSelect.addEventListener('change', selectSubchapter);
     window.addEventListener('guru:page-shown', event => {
         if (event.detail?.page === 'kuis') loadChapters();
+        if (event.detail?.page === 'beranda') void refreshTotalQuiz();
     });
     activityTypeSelect.addEventListener('change', () => {
         if (activityTypeSelect.disabled) return;

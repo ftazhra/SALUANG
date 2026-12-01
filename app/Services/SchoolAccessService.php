@@ -7,58 +7,112 @@ use Illuminate\Database\Eloquent\Builder;
 
 class SchoolAccessService
 {
+    // Existing evaluation settings persist this legacy school identity.
     private const SMPN21_SCHOOL_IDENTITY = 'smpn21_banjarmasin';
+    private const IPA_SUBJECT_IDENTITIES = ['ipa', 'ilmupengetahuanalam'];
 
-    // Memeriksa kesamaan sekolah dua pengguna.
     public function sameSchool(User $first, User $second): bool
     {
-        return $this->sameSchoolNames(
-            $first->sekolah,
-            $second->sekolah
-        );
+        return $this->sameSchoolNames($first->sekolah, $second->sekolah);
     }
 
-    // Membandingkan nama sekolah.
     public function sameSchoolNames(?string $first, ?string $second): bool
     {
-        $first = $this->schoolIdentity($first);
-        $second = $this->schoolIdentity($second);
+        $firstKey = $this->schoolAccessIdentity($first);
+        $secondKey = $this->schoolAccessIdentity($second);
 
-        return $first !== ''
-            && $second !== ''
-            && $first === $second;
+        return $firstKey !== '' && $secondKey !== '' && $firstKey === $secondKey;
     }
 
-    // Membatasi pengguna berdasarkan sekolah yang sama.
-    public function constrainUsersToSchool(
-        Builder $users,
-        User $reference
-    ): Builder {
-        $school = trim((string) $reference->sekolah);
+    public function constrainUsersToSchool(Builder $users, User $reference): Builder
+    {
+        $schoolIdentity = $this->schoolAccessIdentity($reference->sekolah);
 
-        if ($school === '') {
+        if ($schoolIdentity === '') {
             return $users->whereRaw('1 = 0');
         }
 
-        if ($this->schoolIdentity($school) === self::SMPN21_SCHOOL_IDENTITY) {
-            return $users->whereNotNull('sekolah')
-                ->whereRaw(
-                    "LOWER(REPLACE(REPLACE(REPLACE(TRIM(sekolah), '.', ''), ' ', ''), '-', '')) IN (?, ?, ?)",
-                    [
-                        'smpnegeri21banjarmasin',
-                        'smpn21banjarmasin',
-                        'smpn21',
-                    ]
-                );
-        }
-
         return $users->whereNotNull('sekolah')
-            ->whereRaw('LOWER(TRIM(sekolah)) = ?', [
-                mb_strtolower($school)
-            ]);
+            ->whereRaw(
+                $this->normalizedSchoolSqlExpression() . ' = ?',
+                [$schoolIdentity]
+            );
     }
 
-    private function schoolIdentity(?string $school): string
+    public function isIpaTeacher(User $teacher): bool
+    {
+        if ($teacher->role !== 'guru') {
+            return false;
+        }
+
+        $subject = mb_strtolower(trim((string) $teacher->mata_pelajaran));
+        $subjectIdentity = preg_replace('/[^a-z0-9]/u', '', $subject);
+
+        return is_string($subjectIdentity)
+            && in_array($subjectIdentity, self::IPA_SUBJECT_IDENTITIES, true);
+    }
+
+    public function isAuthorizedIpaTeacher(User $teacher): bool
+    {
+        return $this->isIpaTeacher($teacher)
+            && (bool) $teacher->is_approved
+            && $this->schoolAccessIdentity($teacher->sekolah) !== '';
+    }
+
+    public function constrainIpaTeachersToSchool(
+        Builder $users,
+        User $reference,
+        bool $requireApproval = true
+    ): Builder {
+        if (
+            $requireApproval
+            && $reference->role === 'guru'
+            && !$this->isAuthorizedIpaTeacher($reference)
+        ) {
+            return $users->whereRaw('1 = 0');
+        }
+
+        $this->constrainUsersToSchool($users, $reference);
+
+        $users
+            ->where('role', 'guru')
+            ->whereRaw(
+                $this->compactSqlExpression('mata_pelajaran') . ' IN (?, ?)',
+                self::IPA_SUBJECT_IDENTITIES
+            );
+
+        if ($requireApproval) {
+            $users->where('is_approved', true);
+        }
+
+        return $users;
+    }
+
+    public function ipaTeacherIdsInSameSchool(User $reference): array
+    {
+        return $this->constrainIpaTeachersToSchool(
+            User::query(),
+            $reference
+        )
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(static fn($id) => (int) $id)
+            ->all();
+    }
+
+    // Preserve legacy own-result access; share results only for authorized IPA teachers.
+    public function gradeTeacherIds(User $teacher): array
+    {
+        if ($teacher->role !== 'guru') {
+            return [];
+        }
+
+        return $this->isAuthorizedIpaTeacher($teacher)
+            ? $this->ipaTeacherIdsInSameSchool($teacher)
+            : [(int) $teacher->id];
+    }
+
+    public function identityKey(?string $school): string
     {
         $normalized = mb_strtolower(trim((string) $school));
         $compact = preg_replace('/[^a-z0-9]/u', '', $normalized);
@@ -72,5 +126,41 @@ class SchoolAccessService
         }
 
         return preg_replace('/\s+/u', ' ', $normalized) ?? $normalized;
+    }
+
+    private function schoolAccessIdentity(?string $school): string
+    {
+        $normalized = mb_strtolower(trim((string) $school));
+        $normalized = preg_replace('/[^\pL\pN]+/u', ' ', $normalized) ?? $normalized;
+        $normalized = preg_replace(
+            '/(?<![\pL\pN])sekolah\s+menengah\s+pertama(?![\pL\pN])/u',
+            'smp',
+            $normalized
+        ) ?? $normalized;
+        $normalized = preg_replace(
+            '/(?<![\pL\pN])smp\s+negeri(?![\pL\pN])/u',
+            'smpn',
+            $normalized
+        ) ?? $normalized;
+
+        return preg_replace('/[^a-z0-9]/u', '', $normalized) ?? '';
+    }
+
+    private function normalizedSchoolSqlExpression(): string
+    {
+        $expression = $this->compactSqlExpression('sekolah');
+
+        return "REPLACE(REPLACE({$expression}, 'sekolahmenengahpertama', 'smp'), 'smpnegeri', 'smpn')";
+    }
+
+    private function compactSqlExpression(string $column): string
+    {
+        $expression = "LOWER(TRIM(COALESCE({$column}, '')))";
+
+        foreach ([' ', '.', '-', ',', '_', '/', '(', ')'] as $separator) {
+            $expression = "REPLACE({$expression}, '{$separator}', '')";
+        }
+
+        return $expression;
     }
 }

@@ -7,6 +7,8 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrangTua\DashboardController as OrangTuaDashboardController;
 use App\Http\Middleware\EnsureUserIsGuru;
 use App\Http\Middleware\EnsureUserIsSiswa;
+use App\Http\Middleware\EnsureApprovedIpaTeacher;
+use App\Http\Middleware\IdentifyGuruChaptersRoute;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\PasswordRecoveryController;
 use App\Http\Controllers\Siswa\DiscussionController;
@@ -15,7 +17,8 @@ use App\Http\Controllers\Siswa\QuizController;
 use App\Http\Controllers\Siswa\MaterialController as SiswaMaterialController;
 use App\Http\Controllers\Siswa\ProgressController as SiswaProgressController;
 use App\Http\Controllers\Siswa\EvaluationController as SiswaEvaluationController;
-use App\Http\Controllers\Guru\MaterialController;
+use App\Http\Controllers\Guru\CollaborativeMaterialController;
+use App\Http\Controllers\Guru\MaterialChapterIndexController;
 use App\Http\Controllers\Guru\QuizQuestionController;
 use App\Http\Controllers\Guru\EvaluationController;
 use App\Http\Controllers\Guru\DiscussionController as GuruDiscussionController;
@@ -236,38 +239,44 @@ Route::delete('/siswa/profil/foto', [ProfileController::class, 'destroyPhoto'])
 |--------------------------------------------------------------------------
 |
 | Semua endpoint wajib login.
-| Hak akses Guru dan kepemilikan materi
-| diperiksa kembali di MaterialController.
+| Hak akses kolaborasi sekolah dan mata pelajaran
+| diperiksa kembali pada setiap aksi controller.
 |
 */
 
-Route::middleware(['auth', EnsureUserIsGuru::class])
+Route::middleware([
+    'auth',
+    EnsureUserIsGuru::class,
+    EnsureApprovedIpaTeacher::class,
+])
     ->prefix('guru')
     ->name('guru.')
     ->group(function () {
         // DAFTAR BAB
-        Route::get('/chapters', [MaterialController::class, 'index'])->name('chapters.index');
+        Route::get('/chapters', [MaterialChapterIndexController::class, 'index'])
+            ->middleware(IdentifyGuruChaptersRoute::class)
+            ->name('chapters.index');
 
         // TAMBAH BAB
-        Route::post('/chapters', [MaterialController::class, 'store'])->name('chapters.store');
+        Route::post('/chapters', [CollaborativeMaterialController::class, 'store'])->name('chapters.store');
 
         // DETAIL BAB
-        Route::get('/chapters/{chapter}', [MaterialController::class, 'show'])->name('chapters.show');
+        Route::get('/chapters/{chapter}', [CollaborativeMaterialController::class, 'show'])->name('chapters.show');
 
         // EDIT BAB
-        Route::put('/chapters/{chapter}', [MaterialController::class, 'update'])->name('chapters.update');
+        Route::put('/chapters/{chapter}', [CollaborativeMaterialController::class, 'update'])->name('chapters.update');
 
         // HAPUS BAB
-        Route::delete('/chapters/{chapter}', [MaterialController::class, 'destroy'])->name('chapters.destroy');
+        Route::delete('/chapters/{chapter}', [CollaborativeMaterialController::class, 'destroy'])->name('chapters.destroy');
 
         // TAMBAH SUBBAB
-        Route::post('/chapters/{chapter}/subchapters', [MaterialController::class, 'storeSubchapter'])->name('subchapters.store');
+        Route::post('/chapters/{chapter}/subchapters', [CollaborativeMaterialController::class, 'storeSubchapter'])->name('subchapters.store');
 
         // EDIT SUBBAB
-        Route::put('/chapters/{chapter}/subchapters/{subchapter}', [MaterialController::class, 'updateSubchapter'])->name('subchapters.update');
+        Route::put('/chapters/{chapter}/subchapters/{subchapter}', [CollaborativeMaterialController::class, 'updateSubchapter'])->name('subchapters.update');
 
         // HAPUS SUBBAB
-        Route::delete('/chapters/{chapter}/subchapters/{subchapter}', [MaterialController::class, 'destroySubchapter'])->name('subchapters.destroy');
+        Route::delete('/chapters/{chapter}/subchapters/{subchapter}', [CollaborativeMaterialController::class, 'destroySubchapter'])->name('subchapters.destroy');
     });
 
 /*
@@ -281,7 +290,11 @@ Route::middleware(['auth', EnsureUserIsGuru::class])
 |
 */
 
-Route::middleware(['auth', EnsureUserIsGuru::class])
+Route::middleware([
+    'auth',
+    EnsureUserIsGuru::class,
+    EnsureApprovedIpaTeacher::class,
+])
     ->prefix('guru')
     ->name('guru.')
     ->group(function () {
@@ -386,10 +399,11 @@ Route::middleware(['auth', EnsureUserIsSiswa::class])
 
 /*
 |--------------------------------------------------------------------------
-| 08.1. EVALUASI AKHIR SISWA PER GURU — SALUANG
+| 08.1. EVALUASI AKHIR SISWA DENGAN BANK SEKOLAH AKTIF — SALUANG
 |--------------------------------------------------------------------------
-| Mengambil 15 soal dari Guru yang ditugaskan kepada Siswa,
-| memisahkan sesi berdasarkan Guru, dan menghitung hasil di server.
+| Mengambil 15 soal dari satu bank Guru yang valid dan aktif
+| untuk sekolah Siswa, memisahkan attempt berdasarkan Guru,
+| dan menghitung hasil di server.
 | Hanya dapat diakses pengguna dengan role Siswa.
 */
 
@@ -420,10 +434,19 @@ Route::middleware(['auth', EnsureUserIsSiswa::class])
 */
 
 
-Route::middleware(['auth', EnsureUserIsGuru::class])
+Route::middleware([
+    'auth',
+    EnsureUserIsGuru::class,
+    EnsureApprovedIpaTeacher::class,
+])
     ->prefix('guru')
     ->name('guru.')
     ->group(function () {
+        Route::get('/evaluations/banks', [EvaluationController::class, 'banks'])
+            ->name('evaluations.banks');
+        Route::put('/evaluations/active-bank', [EvaluationController::class, 'setActiveBank'])
+            ->name('evaluations.active-bank');
+
         // 00. UPLOAD GAMBAR SOAL EVALUASI
         Route::post('/evaluations/upload-image', [EvaluationController::class, 'uploadImage'])->name('evaluations.upload-image');
 
@@ -573,6 +596,9 @@ Route::middleware(['auth', EnsureUserIsGuru::class])
         Route::get('/parent-contacts/{studentGuardian}/presence', [ParentContactController::class, 'presence'])
             ->whereNumber('studentGuardian')
             ->name('parent-contacts.presence');
+
+        Route::post('/parent-contacts/activity', [\App\Http\Controllers\OrangTua\ChatController::class, 'activity'])
+            ->name('parent-contacts.activity');
 
         Route::post('/parent-contacts/{studentGuardian}/messages', [ParentContactChatController::class, 'store'])
             ->whereNumber('studentGuardian')

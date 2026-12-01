@@ -1,5 +1,7 @@
 <?php
+
 namespace App\Http\Controllers;
+
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -11,6 +13,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+
 class AuthController extends Controller
 {
     private const SMPN21_TEACHER_CODE = 'SMPN21';
@@ -237,6 +240,12 @@ class AuthController extends Controller
             */
             if ($role === 'guru') {
                 $user->nip_nipk = $data['nip_nipk'];
+                // The reusable school IPA code authorizes school-wide teaching access.
+                // Single-use invitations keep their existing approval workflow.
+                if (hash_equals(self::SMPN21_TEACHER_CODE, $data['guru_token'])) {
+                    $user->mata_pelajaran = 'Ilmu Pengetahuan Alam';
+                    $user->is_approved = true;
+                }
             }
             /*
             | DATA KHUSUS ORANG TUA

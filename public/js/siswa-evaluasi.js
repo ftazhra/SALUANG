@@ -1,5 +1,5 @@
 /* =====================================================
-   SALUANG — EVALUASI SISWA BAB VI
+   SALUANG — EVALUASI SISWA
    Versi integrasi bank soal Guru (15 soal)   
 */
 document.addEventListener('DOMContentLoaded', () => {
@@ -19,6 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let ready = false;
     let selectedTeacherId = '';
     const bankStatus = el('sd-eval-bank-status');
+    if (startButton) startButton.disabled = true;
     let stateRequestVersion = 0;
     let kkm = 70;
     let questions = [], answers = {}, index = 0, endAt = null, deadlineMonotonicMs = null, attemptId = null, interval = null, mode = 'overview', selected = null, busy = false, saveQueue = Promise.resolve(), saveVersion = 0, drag = null, matchContext = null, matchPointer = null;
@@ -469,11 +470,30 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateAccess() {
-        if (startButton) {
-            startButton.hidden = passed;
-            startButton.disabled = passed || !ready || !selectedTeacherId;
+        const blocked = passed || !ready || !selectedTeacherId;
+        // Status prasyarat cukup ditunjukkan oleh tombol dan ikon kunci.
+        if (bankStatus) {
+            bankStatus.hidden = true;
+            bankStatus.style.display = 'none';
         }
-        if (retryButton) retryButton.hidden = passed;
+        for (const button of [startButton, retryButton]) {
+            if (!button) continue;
+            button.hidden = passed;
+            button.disabled = blocked;
+            button.style.opacity = blocked ? '0.55' : '';
+            button.style.cursor = blocked ? 'not-allowed' : '';
+            button.title = blocked ? 'Evaluasi belum dapat dimulai.' : '';
+            button.setAttribute('aria-disabled', String(blocked));
+            let icon = button.querySelector('.sd-eval-access-lock');
+            if (blocked && !icon) {
+                icon = make('i', '', 'bi bi-lock-fill sd-eval-access-lock');
+                icon.setAttribute('aria-hidden', 'true');
+                icon.style.marginRight = '8px';
+                button.prepend(icon);
+            } else if (!blocked && icon) {
+                icon.remove();
+            }
+        }
         const lock = el('sd-eval-locked-message');
         if (lock) lock.hidden = !passed;
     }
@@ -557,7 +577,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
     async function start() {
-        if (busy || !selectedTeacherId)
+        if (busy || !ready || !selectedTeacherId)
             return;
         busy = true;
         try {
@@ -577,6 +597,7 @@ document.addEventListener('DOMContentLoaded', () => {
         catch (e) {
             if (bankStatus) {
                 bankStatus.hidden = false;
+                bankStatus.style.display = '';
                 bankStatus.textContent = e.message;
             }
         }
@@ -608,7 +629,7 @@ document.addEventListener('DOMContentLoaded', () => {
         modal.hidden = false;
     }
     function closeModal() { modal.hidden = true; }
-    startButton?.addEventListener('click', () => { if (!passed) openConfirm('start'); });
+    startButton?.addEventListener('click', () => { if (!passed && ready && selectedTeacherId) openConfirm('start'); });
     el('sd-eval-quiz-exit')?.addEventListener('click', () => openConfirm('exit'));
     el('sd-eval-confirm-cancel')?.addEventListener('click', closeModal);
     el('sd-eval-confirm-close')?.addEventListener('click', closeModal);
@@ -637,7 +658,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     retryButton?.addEventListener('click', () => {
-        if (passed) return;
+        if (passed || !ready || !selectedTeacherId) return;
         openConfirm('start');
     });
     root.querySelector('[data-eval-open="overview"]')?.addEventListener('click', () => {
@@ -664,6 +685,7 @@ document.addEventListener('DOMContentLoaded', () => {
             bankStatus.hidden = false;
             bankStatus.textContent = 'Memeriksa kesiapan Evaluasi Akhir...';
         }
+        updateAccess();
         try {
             const state = await request(`${api}/teachers/${teacherId}/state`);
             if (version !== stateRequestVersion || selectedTeacherId !== teacherId) return;
@@ -673,7 +695,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (bankStatus) {
                 bankStatus.textContent = ready
                     ? 'Evaluasi Akhir siap dikerjakan.'
-                    : 'Evaluasi belum siap. Bank harus memuat 15 soal pilihan ganda A–D lengkap dan terpublikasi.';
+                    : (state.message || 'Evaluasi belum siap. Bank harus memuat 15 soal pilihan ganda A–D lengkap dan terpublikasi.');
+                bankStatus.hidden = false;
             }
             updateAccess();
             if (state.status === 'active') {
@@ -708,6 +731,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 bankStatus.hidden = false;
                 bankStatus.textContent = e.message;
             }
+            updateAccess();
         }
     }
 
@@ -730,6 +754,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     bankStatus.textContent = response.message
                         || 'Evaluasi Akhir belum tersedia.';
                 }
+                updateAccess();
             }
         } catch (error) {
             ready = false;
@@ -738,8 +763,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 bankStatus.hidden = false;
                 bankStatus.textContent = error.message;
             }
+            updateAccess();
         }
     }
 
+    document.addEventListener('saluang:evaluation-open', () => {
+        if (!endAt || !attemptId) {
+            ready = false;
+            updateAccess();
+            restore();
+        }
+    });
+    updateAccess();
     restore();
 });
