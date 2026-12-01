@@ -33,3 +33,10 @@ storage/app.zip
 /storage/logs/preview.log
 
 /SALUANG_MEDIA_PEMBELAJARAN.zip
+
+/app.zip
+/config.zip
+/database.zip
+/resources.zip
+/routes.zip
+/tests.zip
