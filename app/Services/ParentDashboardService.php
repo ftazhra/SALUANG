@@ -3,220 +3,119 @@
 namespace App\Services;
 
 use App\Models\User;
-
 use Illuminate\Support\Facades\DB;
-
 use Illuminate\Support\Facades\Schema;
 
 class ParentDashboardService
-
 {
-
     public function __construct(
-
         private EvaluationResultService $evaluationResults,
-
         private StudentGradeService $studentGrades
-
     ) {}
-
     private function has(string $table, string $column): bool
-
     {
-
         return Schema::hasTable($table) && Schema::hasColumn($table, $column);
     }
-
     private function chapterDisplayTitle(?int $number, string $title): string
-
     {
-
         $title = trim($title);
 
         if ($number === null || $number < 1) {
-
             return $title;
         }
 
-        if (preg_match('/^(?:bab\s+)?(?:\d+|[ivxlcdm]+)$/iu', $title) === 1) {
-
-            return 'Bab ' . $number;
-        }
-
-        $title = preg_replace(
-
-            '/^(?:bab\s+)?(?:\d+|[ivxlcdm]+)(?:\s*[:–—-]\s*|\.\s+|\s+)/iu',
-
+        $cleanTitle = preg_replace(
+            '/^(?:bab\s+)?(?:[ivxlcdm]+|\d+)\s*(?:[:–—-]\s*|\s+)?/iu',
             '',
-
             $title,
-
             1
-
         );
 
-        $title = trim($title ?? '');
+        $cleanTitle = trim($cleanTitle ?? $title);
 
-        return $title === '' ? 'Bab ' . $number : 'Bab ' . $number . ' — ' . $title;
+        return 'Bab ' . $number
+            . ($cleanTitle !== '' ? ' — ' . $cleanTitle : '');
     }
 
     private function subchapterDisplayTitle(?int $chapterNumber, ?int $number, string $title): string
-
     {
-
         $title = trim($title);
 
-        if ($chapterNumber === null || $chapterNumber < 1 || $number === null || $number < 1) {
-
+        if ($title === '') {
             return $title;
         }
 
-        $prefix = $chapterNumber . '.' . $number;
-
-        if (preg_match('/^(?:subbab\s+)?\d+\s*(?:\.\s*\d+)?$/iu', $title) === 1) {
-
-            return $prefix;
-        }
-
-        $numberedTitle = preg_replace(
-
-            '/^(?:subbab\s+)?\d+\s*\.\s*\d+(?:\s*[:–—-]\s*|\s+)/iu',
-
+        $cleanTitle = preg_replace(
+            '/^(?:subbab\s+)?(?:\d+\s*\.\s*\d+|\d+)(?:\s*[:–—-]\s*|\s+)/iu',
             '',
-
             $title,
-
             1
-
         );
 
-        if ($numberedTitle === $title) {
+        $cleanTitle = trim($cleanTitle ?? $title);
 
-            $numberedTitle = preg_replace(
-
-                '/^(?:subbab\s+)?\d+(?:\s*[:–—-]\s*|\.\s+|\s+)/iu',
-
-                '',
-
-                $title,
-
-                1
-
-            );
+        if ($chapterNumber === null || $chapterNumber < 1 || $number === null || $number < 1) {
+            return $cleanTitle !== '' ? $cleanTitle : $title;
         }
 
-        $numberedTitle = trim($numberedTitle ?? '');
-
-        return $numberedTitle === '' ? $prefix : $prefix . ' ' . $numberedTitle;
+        return $chapterNumber . '.' . $number
+            . ($cleanTitle !== '' ? ' ' . $cleanTitle : '');
     }
 
     public function dashboard(User $parent, ?int $selectedChildId = null): array
-
     {
-
         abort_unless($parent->role === 'orang_tua', 403);
-
         if (!Schema::hasTable('student_guardians')) {
-
             return $this->emptyDashboard($parent);
         }
-
         if (!$this->has('student_guardians', 'status') || !$this->has('student_guardians', 'student_id') || !$this->has('student_guardians', 'guardian_id')) return $this->emptyDashboard($parent);
-
         $relation = DB::table('student_guardians')
-
             ->join('users as siswa', 'siswa.id', '=', 'student_guardians.student_id')
-
             ->where('student_guardians.guardian_id', $parent->id)
-
             ->where('siswa.role', 'siswa')
-
             ->whereNull('siswa.deleted_at')
-
             ->when(
-
                 $selectedChildId !== null,
-
                 fn($query) => $query->where('student_guardians.student_id', $selectedChildId)
-
             )
-
             ->orderByRaw("CASE WHEN student_guardians.status = 'approved' THEN 0 ELSE 1 END")
-
             ->select('student_guardians.student_id', 'student_guardians.status')
-
             ->first();
-
         $approved = $relation
-
             && $relation->status === 'approved'
-
             && ($selectedChildId === null || (int) $relation->student_id === $selectedChildId);
-
         $child = $approved ? User::where('role', 'siswa')->find($relation->student_id) : null;
-
         $chapters = $this->chaptersForStudent($child ? (int) $child->id : null);
-
         $total = array_sum(array_column($chapters, 'total'));
-
         $completed = array_sum(array_column($chapters, 'finished'));
-
         $completedMaterials = array_sum(array_column($chapters, 'material_finished'));
-
         $completedQuizzes = array_sum(array_column($chapters, 'quiz_finished'));
-
         $finalGrades = $child
-
             ? $this->studentGrades->summariesForAssignedTeachers($child)
-
             : [];
-
         $finalScores = collect($finalGrades)
-
             ->pluck('final_score')
-
             ->filter(fn($score) => is_numeric($score))
-
             ->map(fn($score) => (float) $score)
-
             ->all();
-
         return [
-
             'parent' => $parent,
-
             'child' => $child,
-
             'relationStatus' => $relation?->status,
-
             'stats' => [
-
                 'materials' => $completedMaterials,
-
                 'quizzes' => $completedQuizzes,
-
                 'average' => $finalScores
-
                     ? round(array_sum($finalScores) / count($finalScores), 1)
-
                     : null,
-
                 'completion' => $total ? (int) round($completed * 100 / $total) : 0,
-
                 'completed_activities' => $completed,
-
                 'total_activities' => $total,
-
             ],
-
             'chapters' => $chapters,
-
             'activities' => $child ? $this->activities((int) $child->id) : [],
-
             'activityHistory' => $child ? $this->activityHistory((int) $child->id, $chapters) : [],
-
             'teacherNotes' => $child
-
                 ? $this->teacherNotes((int) $child->id, $chapters)
 
                 : [
@@ -1205,11 +1104,11 @@ class ParentDashboardService
 
         foreach ($chapters as $chapter) {
 
-            $chapterDisplayTitles[(int) $chapter['id']] = $chapter['display_title'] ?? $chapter['title'];
+            $chapterDisplayTitles[(int) $chapter['id']] = $chapter['title'];
 
             foreach ($chapter['subchapters'] ?? [] as $subchapter) {
 
-                $subchapterDisplayTitles[(int) $subchapter['id']] = $subchapter['display_title'] ?? $subchapter['title'];
+                $subchapterDisplayTitles[(int) $subchapter['id']] = $subchapter['title'];
             }
         }
 

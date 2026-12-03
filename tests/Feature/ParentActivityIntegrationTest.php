@@ -11,10 +11,12 @@ use App\Models\StudentQuizAnswer;
 use App\Models\StudentSubchapterProgress;
 use App\Models\Subchapter;
 use App\Models\User;
+use App\Models\StudentQuizAttempt;
 use App\Services\ParentDashboardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
+
 
 class ParentActivityIntegrationTest extends TestCase
 {
@@ -82,6 +84,20 @@ class ParentActivityIntegrationTest extends TestCase
             'updated_at' => now()->subMinutes(30),
         ]);
 
+        $quizCompletedAt = now()->subMinutes(30);
+
+        StudentQuizAttempt::create([
+            'user_id' => $student->id,
+            'subchapter_id' => $subchapter->id,
+            'status' => 'completed',
+            'answers' => ['question_' . $question->id => 'A'],
+            'review' => [],
+            'score' => 100,
+            'correct_answers' => 1,
+            'total_questions' => 1,
+            'completed_at' => $quizCompletedAt,
+        ]);
+
         $snapshot = [];
         foreach (range(1, 15) as $number) {
             $questionId = DB::table('evaluation_questions')->insertGetId([
@@ -118,10 +134,12 @@ class ParentActivityIntegrationTest extends TestCase
                 'kunci_jawaban' => $answer,
             ];
         }
-        foreach ([
-            ['score' => 40, 'correct_count' => 6, 'minutes_ago' => 25],
-            ['score' => 80, 'correct_count' => 12, 'minutes_ago' => 20],
-        ] as $attempt) {
+        foreach (
+            [
+                ['score' => 40, 'correct_count' => 6, 'minutes_ago' => 25],
+                ['score' => 80, 'correct_count' => 12, 'minutes_ago' => 20],
+            ] as $attempt
+        ) {
             $attemptAt = now()->subMinutes($attempt['minutes_ago']);
             DB::table('evaluation_attempts')->insert([
                 'user_id' => $student->id,
@@ -210,14 +228,14 @@ class ParentActivityIntegrationTest extends TestCase
         $this->assertSame('Menyelesaikan evaluasi', $events->firstWhere('type', 'evaluasi')['title']);
         $this->assertCount(2, $events->where('type', 'evaluasi'));
         $this->assertSame(
-            $events->pluck('date')->map(fn ($date) => (string) $date)->sortDesc()->values()->all(),
-            $events->pluck('date')->map(fn ($date) => (string) $date)->values()->all()
+            $events->pluck('date')->map(fn($date) => (string) $date)->sortDesc()->values()->all(),
+            $events->pluck('date')->map(fn($date) => (string) $date)->values()->all()
         );
         $this->assertStringNotContainsString('Chat bukan aktivitas forum', json_encode($dashboard['activityHistory']));
         $this->assertStringNotContainsString('Diskusi milik siswa lain', json_encode($dashboard['activityHistory']));
 
-        $chapterEvents = $events->filter(fn (array $event) => $event['chapter_id'] === $chapter->id);
-        $subchapterEvents = $events->filter(fn (array $event) => $event['subchapter_id'] === $subchapter->id);
+        $chapterEvents = $events->filter(fn(array $event) => $event['chapter_id'] === $chapter->id);
+        $subchapterEvents = $events->filter(fn(array $event) => $event['subchapter_id'] === $subchapter->id);
         $this->assertCount(4, $chapterEvents);
         $this->assertCount(4, $subchapterEvents);
         $this->assertSame(80.0, (float) $events->firstWhere('type', 'evaluasi')['score']);

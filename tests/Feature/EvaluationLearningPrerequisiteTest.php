@@ -25,6 +25,7 @@ class EvaluationLearningPrerequisiteTest extends TestCase
             'email' => null,
             'kelas' => $role === 'siswa' ? 'VII A' : null,
             'mata_pelajaran' => $role === 'guru' ? 'IPA' : null,
+            'is_approved' => $role === 'guru',
         ]);
     }
 

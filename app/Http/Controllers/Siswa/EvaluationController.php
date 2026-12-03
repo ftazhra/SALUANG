@@ -77,48 +77,86 @@ class EvaluationController extends Controller
     // Periksa setiap siswa secara mandiri, bukan nilai rata-rata kelas.
     private function learningPrerequisite(User $student): array
     {
-        if (!Schema::hasTable('student_quiz_attempts') || !Schema::hasTable('student_subchapter_progress')) {
-            return ['ready' => false, 'message' => 'Data progres belajar belum tersedia. Hubungi administrator.'];
+        if (
+            !Schema::hasTable('student_quiz_attempts')
+            || !Schema::hasTable('student_subchapter_progress')
+        ) {
+            return [
+                'ready' => false,
+                'message' => 'Data progres belajar belum tersedia. Hubungi administrator.',
+            ];
         }
+
         $chapters = \App\Models\Chapter::query()
             ->where('is_published', true)
             ->whereHas('guru', function ($query) use ($student) {
                 $query->where('role', 'guru');
                 $this->schoolAccess->constrainUsersToSchool($query, $student);
-            })->with(['subchapters' => fn($query) => $query->where('is_published', true)])
+            })
+            ->with([
+                'subchapters' => fn($query) => $query->where('is_published', true),
+            ])
             ->get();
-        $subchapters = $chapters->flatMap(fn($chapter) => $chapter->subchapters)
-            ->unique('id')->values();
-        if ($subchapters->isEmpty()) {
-            return ['ready' => false, 'message' => 'Materi pembelajaran belum tersedia.'];
-        }
+
+        $subchapters = $chapters
+            ->flatMap(fn($chapter) => $chapter->subchapters)
+            ->unique('id')
+            ->values();
+
         foreach ($subchapters as $subchapter) {
-            $questions = $subchapter->quizQuestions()->where('is_published', true)->get();
+            $questions = $subchapter->quizQuestions()
+                ->where('is_published', true)
+                ->get();
+
             $materialDone = \App\Models\StudentSubchapterProgress::query()
-                ->where('user_id', $student->id)->where('subchapter_id', $subchapter->id)
-                ->where('status', 'completed')->whereNotNull('opened_at')->whereNotNull('completed_at')->exists();
-            $quizDone = $questions->isEmpty() || \App\Models\StudentQuizAttempt::query()
-                ->where('user_id', $student->id)->where('subchapter_id', $subchapter->id)
-                ->where('status', 'completed')->whereNotNull('completed_at')->get()
+                ->where('user_id', $student->id)
+                ->where('subchapter_id', $subchapter->id)
+                ->where('status', 'completed')
+                ->whereNotNull('opened_at')
+                ->whereNotNull('completed_at')
+                ->exists();
+
+            $quizDone = $questions->isEmpty()
+                || \App\Models\StudentQuizAttempt::query()
+                ->where('user_id', $student->id)
+                ->where('subchapter_id', $subchapter->id)
+                ->where('status', 'completed')
+                ->whereNotNull('completed_at')
+                ->get()
                 ->contains(function ($attempt) use ($questions) {
                     $answers = $attempt->answers ?? [];
                     $review = collect($attempt->review ?? []);
+
                     return $questions->every(function ($question) use ($answers, $review) {
                         $answer = $answers[(string) $question->id] ?? null;
+
                         return is_array($answer)
-                            && ($question->activity_type === 'multiple_choice'
+                            && (
+                                $question->activity_type === 'multiple_choice'
                                 ? in_array($answer['answer'] ?? null, ['A', 'B', 'C', 'D'], true)
-                                : !empty($answer['answers']))
-                            && $review->contains(fn($item) => is_array($item)
-                                && (int) ($item['number'] ?? 0) === (int) $question->nomor_soal
-                                && ($item['type'] ?? null) === $question->activity_type);
+                                : !empty($answer['answers'])
+                            )
+                            && $review->contains(
+                                fn($item) =>
+                                is_array($item)
+                                    && (int) ($item['number'] ?? 0) === (int) $question->nomor_soal
+                                    && ($item['type'] ?? null) === $question->activity_type
+                            );
                     });
                 });
+
             if (!$materialDone || !$quizDone) {
-                return ['ready' => false, 'message' => 'Selesaikan seluruh materi dan kuis yang tersedia.'];
+                return [
+                    'ready' => false,
+                    'message' => 'Selesaikan seluruh materi dan kuis yang tersedia.',
+                ];
             }
         }
-        return ['ready' => true, 'message' => null];
+
+        return [
+            'ready' => true,
+            'message' => null,
+        ];
     }
 
     private function requireReady($questions): void
